@@ -29,6 +29,9 @@ MoTechPointerPoint g_pointer_position{};
 bool g_menu_focused = true;
 /** Whether the mouse was used last, which is when a menu of the game shows its cursor. */
 bool g_mouse_awake = false;
+/** The gamepads whose motion sensors run, zero for a player without one. */
+using Sensing = std::array<uint32_t, kInputPlayers>;
+Sensing g_sensing{};
 
 /** What an event means to the menu: the navigation it asks for and the binding code it carries. */
 struct Translated {
@@ -343,6 +346,10 @@ bool menu_event(const sys::Event &event) {
 
 /** Takes one host event. True when the menu owned it. */
 bool process_event(const sys::Event &event, OptionsContext context) {
+    if (event.type == Sensor) {
+        host_input().sensor(event.reading);
+        return false;
+    }
     track_focus(event);
     if (event.type == Devices) {
         update_devices();
@@ -387,13 +394,51 @@ binding::Assignment assignment(const TsOptions &options) {
         const int gamepad = player_controller(options, player) - 1;
         const bool keyboard = options.automatic != 0 ? player == 0 : options.devices[player] == 0;
         const bool driven = keyboard || gamepad >= 0;
-        out[player] = {options.plugged[player] && driven, keyboard, gamepad};
+        out[player] = {options.plugged[player] && driven, keyboard, gamepad,
+                       sys::pad_id(gamepad + 1)};
     }
     return out;
 }
 
+/** Runs the motion sensors of these gamepads and stops the others. A gamepad without a gyro
+ *  refuses, and then it sends no reading. */
+void run_sensors(const Sensing &wanted) {
+    const MoTechInputApi &api = host_input().api();
+    const auto switch_missing = [&api](const Sensing &from, const Sensing &in, bool enabled) {
+        for (const uint32_t id : from) {
+            if (id != 0 && std::ranges::find(in, id) == in.end()) {
+                (void)api.set_sensor_enabled(api.self, id, enabled);
+            }
+        }
+    };
+    switch_missing(g_sensing, wanted, false);
+    switch_missing(wanted, g_sensing, true);
+    g_sensing = wanted;
+}
+
+/** The gamepads that the options let turn a view by motion. */
+Sensing sensing_pads(const TsOptions &options, const binding::Assignment &devices) {
+    Sensing out{};
+    for (size_t player = 0; player < out.size(); ++player) {
+        if (options.gyro_mode != MOTECH_GYRO_OFF && devices[player].connected) {
+            out[player] = devices[player].sensor;
+        }
+    }
+    return out;
+}
+
+/** Hands the motion readings of the frame to the players. */
+void read_sensors(binding::Pads &pads) {
+    const MoTechInputApi &api = host_input().api();
+    MoTechSensorEvent reading{};
+    while (api.poll_sensor(api.self, &reading) == 1) {
+        pads.sense(reading);
+    }
+}
+
 /** Takes the devices away from the guest while the menu owns them. */
 void hold_pads() {
+    run_sensors({});
     pad_host_clear();
     pad_host_suppress(true);
     sys::relative_mouse(false);
@@ -416,7 +461,9 @@ void write_pads(OptionsContext context, bool playing, const std::function<void()
     // A menu or title screen of the game keeps the cursor free and shows it once the mouse moves.
     sys::relative_mouse(use_mouse && playing && options.raw_input != 0);
     sys::cursor(!playing && g_mouse_awake);
-    if (pads.bind(options, assignment(options))) {
+    const binding::Assignment devices = assignment(options);
+    run_sensors(sensing_pads(options, devices));
+    if (pads.bind(options, devices)) {
         input.replay();
     }
     const auto &gamepads = read_gamepads();
@@ -425,6 +472,7 @@ void write_pads(OptionsContext context, bool playing, const std::function<void()
     }
     pads.begin_frame();
     drain();
+    read_sensors(pads);
     pads.present_later(options, use_mouse);
     input.end_frame();
 }
@@ -549,6 +597,7 @@ void attach(OptionsMenu &menu, OptionsSettings &store) {
         return {};
     };
     pad_host_rumble(guest_rumble);
+    host_input().sensor_switch(sys::pad_sensors);
     update_devices();
     sync_prompt_devices(g_store->effective());
 }

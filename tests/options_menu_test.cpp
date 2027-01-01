@@ -91,8 +91,8 @@ static void one_options_ui() {
         {"VIDEO", {"Display...", "Graphics...", "HUD..."}},
         {"SOUND", {"Volume...", "Output..."}},
         {"CONTROLS",
-         {"Players...", "Ports...", "Gamepad...", "Sticks...", "Mouse...", "Mouse motion...",
-          "Keyboard...", "Buttons..."}},
+         {"Players...", "Ports...", "Gamepad...", "Sticks...", "Gyro...", "Mouse...",
+          "Mouse motion...", "Keyboard...", "Buttons..."}},
         {"GAME", {"Edition...", "Memory cards...", "Bodies..."}},
         {"CHEATS", {"Cheats..."}}};
     for (auto context : {OptionsContext::Main, OptionsContext::Pause}) {
@@ -142,7 +142,7 @@ static void every_page_fits() {
         menu.step(OptionsKey::Right);
     }
     // The field table, the 11 rows of the audio table and 24 rows that are in neither.
-    assert(pages == 20 && rows == options_fields().size() + 11 + 24);
+    assert(pages == 21 && rows == options_fields().size() + 11 + 24);
     menu.step(OptionsKey::Back);
     assert(!menu.open() && settings.requests == 0);
 }
@@ -213,7 +213,7 @@ static void presses_are_heard() {
     assert(heard(menu, OptionsKey::Left) == back);
     menu.step(OptionsKey::Back);
     // A binding: the wait, the input, the clearing and a wait that is given up.
-    enter(menu, 7);
+    enter(menu, 8);
     menu.focus(3);
     assert(heard(menu, OptionsKey::Confirm) == move && menu.capturing());
     Sounds caught;
@@ -640,6 +640,80 @@ static void saved_look_choices(const fs::path &directory) {
     g_auto_lookahead = false;
 }
 
+/** Gyro aim starts off at the scale of the hands, and every setting of it comes back from
+ *  config.cfg. A value that MoTech would refuse never gets in. */
+static void saved_gyro(const fs::path &directory) {
+    const auto file = directory / "config.cfg";
+    TsOptions chosen;
+    assert(chosen.gyro_mode == MOTECH_GYRO_OFF && chosen.gyro_space == MOTECH_GYRO_SPACE_PLAYER);
+    assert(chosen.gyro_sensitivity == 100 && chosen.gyro_vertical_ratio == 100);
+    assert(chosen.gyro_invert_x == 0 && chosen.gyro_invert_y == 0);
+    assert(chosen.bindings[1][kGyroAction][0] == TsOptions::default_binding);
+    {
+        auto engine = std::make_shared<dfs::Engine>(directory);
+        OptionsStore store(engine, fake_audio());
+        assert(store.load().empty() && store.effective() == chosen);
+        chosen.gyro_mode = MOTECH_GYRO_HOLD_TO_PAUSE;
+        chosen.gyro_space = MOTECH_GYRO_SPACE_LOCAL;
+        chosen.gyro_sensitivity = 1000;
+        chosen.gyro_vertical_ratio = 25;
+        chosen.gyro_invert_x = 1;
+        chosen.gyro_invert_y = 1;
+        chosen.bindings[1][kGyroAction] = {binding::R3, 0};
+        assert(store.request(chosen).empty());
+        for (const char *line :
+             {"seta gyro_mode \"4\"", "seta gyro_space \"1\"", "seta gyro_sensitivity \"1000\"",
+              "seta gyro_vertical_ratio \"25\"", "seta gyro_invert_x \"1\"",
+              "seta gyro_invert_y \"1\"", "seta bind_pad_gyro \"1032 0\""}) {
+            assert(saved_text(file).find(line) != std::string::npos);
+        }
+        for (const char *bad : {"seta gyro_mode 5", "seta gyro_space 2", "seta gyro_sensitivity 0",
+                                "seta gyro_sensitivity 1025", "seta gyro_sensitivity 110",
+                                "seta gyro_vertical_ratio 20", "seta gyro_vertical_ratio 205",
+                                "seta gyro_invert_x 2"}) {
+            assert(!engine->exec(bad) && store.effective() == chosen);
+        }
+    }
+    OptionsStore reopened(std::make_shared<dfs::Engine>(directory), fake_audio());
+    assert(reopened.load().empty() && reopened.effective() == chosen);
+}
+
+/** The Gyro page names every choice and steps the sensitivity from 0.25 to 10 times. */
+static void gyro_rows() {
+    Fake settings;
+    OptionsMenu menu(settings);
+    menu.open(OptionsContext::Pause);
+    visit(menu, 2, 4);
+    assert(menu.page() == Page::Gyro);
+    assert((labels_of(menu) == Labels{"Gyro aim", "Real world sensitivity", "Vertical ratio",
+                                      "Invert x", "Invert y", "Gyro space"}));
+    assert(menu.rows()[0].value == "Off");
+    for (const char *mode :
+         {"Always On", "While Aiming", "Hold to Enable", "Hold to Pause", "Off", "Always On"}) {
+        menu.step(OptionsKey::Right);
+        assert(menu.rows()[0].value == mode);
+    }
+    menu.focus(1);
+    assert(menu.rows()[1].value == "1.00x");
+    menu.step(OptionsKey::Right);
+    assert(menu.rows()[1].value == "1.25x" && settings.value.gyro_sensitivity == 125);
+    for (int press = 0; press < 50; ++press)
+        menu.step(OptionsKey::Left);
+    assert(menu.rows()[1].value == "0.25x" && menu.rows()[1].level == 0);
+    for (int press = 0; press < 50; ++press)
+        menu.step(OptionsKey::Right);
+    assert(menu.rows()[1].value == "10.00x" && menu.rows()[1].level == 100);
+    for (const size_t row : {size_t{3}, size_t{4}}) {
+        menu.focus(row);
+        menu.step(OptionsKey::Right);
+    }
+    assert(settings.value.gyro_invert_x == 1 && settings.value.gyro_invert_y == 1);
+    assert(settings.value.invert_look == 1 && settings.value.invert_y == 0);
+    menu.focus(5);
+    menu.step(OptionsKey::Right);
+    assert(menu.rows()[5].value == "Local");
+}
+
 /** The settings that MonkeyWars adds start at the console look, survive a reopen and roll back. */
 static void fancy_settings(const fs::path &directory) {
     const auto file = directory / "config.cfg";
@@ -779,6 +853,7 @@ int main() {
     assert(defaults.invert_look == 1 && defaults.auto_lookahead == 0);
     assert(binding::tuning(defaults).stick_invert_y);
     saved_look_choices(root / "look");
+    saved_gyro(root / "gyro");
     fancy_settings(root / "fancy");
     saved_lighting(root / "lit");
     int applied = 0, restored = 0;
@@ -944,6 +1019,7 @@ int main() {
     frame_limit_row();
     mobile_display_checks();
     fancy_rows();
+    gyro_rows();
     cursor_row();
     assert(options_action(binding::Y) == OptionsKey::Back);
     Counting counting(store);
@@ -979,7 +1055,7 @@ int main() {
     key(OptionsKey::Back);
     assert(menu.part() == MenuPart::Tab);
 
-    visit(menu, 2, 6);
+    visit(menu, 2, 7);
     assert(menu.page() == Page::Keyboard);
     assert(menu.rows()[3].value == "WASD" && menu.rows()[4].value == "Mouse or IJKL");
     key(OptionsKey::Back);
@@ -987,12 +1063,12 @@ int main() {
     assert(menu.page() == Page::Sticks);
     assert(menu.rows()[4].value == "Left Stick" && menu.rows()[5].value == "Right Stick");
     key(OptionsKey::Back);
-    enter(menu, 7);
+    enter(menu, 8);
     assert(menu.page() == Page::Buttons && menu.rows()[0].value == "Keyboard");
     unsigned current = 0;
     auto action = [&](unsigned index) {
         menu.focus(1);
-        for (unsigned i = 0; i < (index + 16 - current) % 16; ++i)
+        for (unsigned i = 0; i < (index + kBindableActions - current) % kBindableActions; ++i)
             key(OptionsKey::Right);
         current = index;
         assert(menu.rows()[1].value == options_actions()[index]);
@@ -1016,6 +1092,7 @@ int main() {
     key(OptionsKey::Right);
     assert(menu.rows()[0].value == "Gamepad");
     assert(action(8) == "LB" && action(9) == "RB");
+    assert(action(kGyroAction) == "Touchpad, Paddle 1, Misc");
     assert(action(10) == "LT" && action(11) == "RT");
     menu.focus(3);
     key(OptionsKey::Confirm);

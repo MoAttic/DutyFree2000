@@ -10,6 +10,7 @@
 #include "sys/sys_public.h"
 #include "ui/ui_public.h"
 #include <deque>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,9 @@ struct FakeHost {
     bool cursor_shown = false;
     bool queue_broken = false;
     std::vector<std::string> rumbles;
+    /** The gamepads whose sensors run, and how often one was started or stopped. */
+    std::set<uint32_t> sensing;
+    int switched = 0;
 };
 FakeHost g_host;
 } // namespace
@@ -39,6 +43,18 @@ bool next_event(Event &event, bool wait) {
 }
 int pad_count() {
     return int(g_host.pads.size());
+}
+uint32_t pad_id(int index) {
+    return index > 0 ? uint32_t(g_host.infos.at(size_t(index) - 1).id) : 0;
+}
+int pad_sensors(uint32_t id, bool enabled) {
+    ++g_host.switched;
+    if (enabled) {
+        g_host.sensing.insert(id);
+    } else {
+        g_host.sensing.erase(id);
+    }
+    return MOTECH_OK;
 }
 PadState pad_state(int index) {
     return g_host.pads.at(size_t(index) - 1);
@@ -475,6 +491,52 @@ void bindings_are_captured_and_played(OptionsMenu &menu, Settings &settings) {
     frame();
 }
 
+/** The sensors run only in play with the setting on, and their readings turn the view while the
+ *  stick is held. */
+void the_gyro_turns_the_view_in_play(OptionsMenu &menu, Settings &settings) {
+    g_host.pads.push_back({});
+    g_host.infos.push_back({7, MOTECH_PROMPT_PLAYSTATION, "Pad"});
+    push(EventType::Devices);
+    frame();
+    CHECK(g_host.switched == 0);
+    settings.value.gyro_mode = MOTECH_GYRO_ALWAYS_ON;
+    frame();
+    frame();
+    CHECK(g_host.sensing == std::set<uint32_t>{7} && g_host.switched == 1);
+    uint64_t now = 1;
+    const auto spin = [&now] {
+        for (int i = 0; i < 5; ++i) {
+            Event e;
+            e.type = EventType::Sensor;
+            now += 4'000'000;
+            e.reading = {now, 7, MOTECH_INPUT_GYRO, {0, 1, 0}};
+            g_host.events.push_back(e);
+        }
+    };
+    tilt(kRightX, 32767);
+    spin();
+    frame();
+    CHECK(pad_input(0).axes[0] == 255 && pad_input(0).look.yaw > 0);
+    frame();
+    CHECK(pad_input(0).axes[0] == 255 && pad_input(0).look == LookTurn{});
+    // The menu stops the sensors, and a reading that was on its way turns nothing later.
+    menu.open(OptionsContext::Pause);
+    spin();
+    poll(OptionsContext::Pause);
+    CHECK(g_host.sensing.empty() && g_host.switched == 2);
+    menu.close();
+    frame();
+    CHECK(g_host.sensing.size() == 1 && pad_input(0).look == LookTurn{});
+    settings.value.gyro_mode = MOTECH_GYRO_OFF;
+    frame();
+    CHECK(g_host.sensing.empty());
+    tilt(kRightX, 0);
+    g_host.pads.clear();
+    g_host.infos.clear();
+    push(EventType::Devices);
+    frame();
+}
+
 void prompts_rumble_and_a_broken_queue(OptionsMenu &menu) {
     g_host.pads.push_back({});
     g_host.infos.push_back({7, MOTECH_PROMPT_PLAYSTATION, "Pad"});
@@ -507,6 +569,7 @@ int main() {
     the_pointer_works_the_menu(menu, settings);
     the_menu_draws_its_cursor(menu, settings);
     bindings_are_captured_and_played(menu, settings);
+    the_gyro_turns_the_view_in_play(menu, settings);
     prompts_rumble_and_a_broken_queue(menu);
     return test_finish();
 }

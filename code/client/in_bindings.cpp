@@ -22,7 +22,7 @@ constexpr int kKeyFunctionBase = 58;
 constexpr int kFunctionKeys = 12;
 constexpr unsigned kGamepadShift = 8;
 /** The accumulator button of the walk key, after the buttons of the guest pad. */
-constexpr unsigned kWalkButton = kBindableActions;
+constexpr unsigned kWalkButton = kGuestButtons;
 /** The codes MoTech gives the first function key and the arrows, and the first code past its own.
  */
 constexpr uint32_t kCodeF1 = 0x121, kCodeUp = 0x111, kCodeDown = 0x112, kCodeLeft = 0x113,
@@ -126,10 +126,25 @@ const Codes &defaults(unsigned scheme, unsigned action) {
                                          {letter('V')},
                                          {letter('C'), Backspace},
                                          {Space, Enter, KeypadEnter},
-                                         {letter('R'), letter('F')}};
-    static constexpr Codes gamepad[] = {{Back},  {L3},    {R3}, {Start}, {DUp}, {DRight},
-                                        {DDown}, {DLeft}, {LB}, {RB},    {lt},  {rt},
-                                        {Y},     {B},     {A},  {X}};
+                                         {letter('R'), letter('F')},
+                                         {}};
+    static constexpr Codes gamepad[] = {{Back},
+                                        {L3},
+                                        {R3},
+                                        {Start},
+                                        {DUp},
+                                        {DRight},
+                                        {DDown},
+                                        {DLeft},
+                                        {LB},
+                                        {RB},
+                                        {lt},
+                                        {rt},
+                                        {Y},
+                                        {B},
+                                        {A},
+                                        {X},
+                                        {Touchpad, Paddle1, Misc}};
     return scheme != 0 ? gamepad[action] : keyboard[action];
 }
 
@@ -284,6 +299,7 @@ void PlayerMap::bind(const InputOptions &options, const Devices &devices) {
     bind_action(walk_, devices, walk);
     bind_sticks(options, devices);
     bind_mouse(devices);
+    (void)gyro_.take(); // the turn belongs to the time before
     reset_ticks();
 }
 
@@ -338,7 +354,7 @@ void PlayerMap::record(unsigned button, int action) {
 
 void PlayerMap::handle(const MoTechInputEvent &event) {
     motech_input_handle_event(map_.get(), &event);
-    for (size_t i = 0; i < actions_.size(); ++i) {
+    for (size_t i = 0; i < kGuestButtons; ++i) {
         record(static_cast<unsigned>(i), actions_[i]);
     }
     record(kWalkButton, walk_);
@@ -362,14 +378,20 @@ void PlayerMap::present_buttons() const {
     pad_host_commit(input_);
 }
 
+void PlayerMap::sense(const InputOptions &options, const MoTechSensorEvent &reading) {
+    const bool held = motech_input_action_down(map_.get(), actions_[kGyroAction]);
+    gyro_.read(options, reading, {mouse_.aiming(), held});
+}
+
 void PlayerMap::present_look(const InputOptions &options, bool use_mouse, MoTechTickRate rate) {
+    const MoTechLookAngles turned = gyro_.take();
     if (!use_mouse) {
         // What the mouse did before must not reach the guest once it is free.
         mouse_.release();
         pad_host_look({});
         return;
     }
-    mouse_.turn(options, pair(motion_), rate);
+    mouse_.turn(options, {pair(motion_), turned}, rate);
     pad_host_look(mouse_.take());
 }
 
@@ -396,6 +418,11 @@ bool Pads::bind(const InputOptions &options, const Assignment &devices) {
     if (options_ == options && devices_ == devices) {
         return false;
     }
+    for (size_t i = 0; i < players_.size(); ++i) {
+        if (devices_[i].sensor != devices[i].sensor) {
+            players_[i].reset_gyro();
+        }
+    }
     options_ = options;
     devices_ = devices;
     for (size_t i = 0; i < players_.size(); ++i) {
@@ -412,6 +439,17 @@ void Pads::release() {
 void Pads::handle(const MoTechInputEvent &event) {
     for (auto &player : players_) {
         player.handle(event);
+    }
+}
+
+void Pads::sense(const MoTechSensorEvent &reading) {
+    if (!options_) {
+        return;
+    }
+    for (size_t i = 0; i < players_.size(); ++i) {
+        if (devices_[i].connected && devices_[i].sensor == reading.device_id) {
+            players_[i].sense(*options_, reading);
+        }
     }
 }
 

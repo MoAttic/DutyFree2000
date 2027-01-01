@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The mouse as view angles. Each input poll turns a MoTech look, and each tick takes what the view
-// turned since the tick before it. No stick stands between the mouse and the view.
+// The mouse and the gyro as view angles. Each input poll turns a MoTech look, and each tick takes
+// what the view turned since the tick before it. No stick stands between them and the view.
 #pragma once
 #include "sys/sys_motech.h"
 #include <cstdint>
@@ -21,9 +21,18 @@ struct LookTurn {
 };
 
 /** Where the guest looks after its tick, in its own degrees, and how much of the normal field of
- *  view it shows. A scope shows less, so it turns slower. */
+ *  view it shows. A scope shows less, so it turns slower. Aiming tells whether the player aims with
+ *  the crosshair. */
 struct GuestView {
     float heading = 0, pitch = 0, zoom = 1;
+    bool aiming = false;
+};
+
+/** What the devices of a player did in one poll: the counts of the mouse, and the radians of the
+ *  gyro. */
+struct LookInput {
+    MoTechSeatVec counts{};
+    MoTechLookAngles gyro{};
 };
 
 namespace binding {
@@ -42,9 +51,13 @@ class MouseLook {
   public:
     /** Creates the mailbox, which looks level ahead. */
     MouseLook();
-    /** Input side: turns the view at once by the counts of one poll. The counts gathered before a
-     *  placement belong to the old view and are dropped. */
-    void turn(const InputOptions &options, MoTechSeatVec counts, MoTechTickRate rate);
+    /** Input side: turns the view at once by the input of one poll. What was gathered before a
+     *  placement belongs to the old view and is dropped. */
+    void turn(const InputOptions &options, LookInput input, MoTechTickRate rate);
+    /** Input side: whether the player aimed with the crosshair in the last tick. */
+    bool aiming() const {
+        return view_.aiming;
+    }
     /** Simulation side: takes what the view turned since the tick before. */
     LookTurn take();
     /** Input side: the mouse is free, so nothing it did may turn the view later. */

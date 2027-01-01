@@ -41,7 +41,7 @@ bool near(double a, double b, double slack = 1e-6) {
 
 /** One poll and the tick that takes it. */
 LookTurn tick(MouseLook &look, const InputOptions &with, float dx, float dy = 0) {
-    look.turn(with, {dx, dy}, kRate);
+    look.turn(with, {.counts = {dx, dy}}, kRate);
     return look.take();
 }
 
@@ -112,12 +112,31 @@ void the_options_shape_the_turn() {
     CHECK(near(degrees(tick(look, with, 0).yaw), 0));
 }
 
+/** The gyro turns the view by its own angle beside the mouse. Invert Y of the mouse leaves it
+ * alone, a scope slows both, and the limit of the pitch holds both. */
+void the_gyro_adds_to_the_mouse() {
+    MouseLook look;
+    InputOptions with = options();
+    with.invert_y = 1;
+    const double angle = std::numbers::pi / 180.0;
+    look.turn(with, {{100, 0}, {5 * angle, 2 * angle}}, kRate);
+    const LookTurn both = look.take();
+    CHECK(near(degrees(both.yaw), 5 - 100 * kDegreesPerCount) && near(degrees(both.pitch), 2));
+    look.settle({0, 0, 0.5f});
+    look.turn(with, {.gyro = {4 * angle, 0}}, kRate);
+    CHECK(near(degrees(look.take().yaw), 2));
+    look.settle({0, 49, 1, true});
+    CHECK(look.aiming());
+    look.turn(with, {.gyro = {0, 4 * angle}}, kRate);
+    CHECK(near(degrees(look.take().pitch), 1, 1e-4));
+}
+
 /** A placement drops what the mouse did before it, and the next motion turns the new view. */
 void a_placement_resets_the_mailbox() {
     MouseLook look;
     const InputOptions with = options();
     tick(look, with, 300, 200);
-    look.turn(with, {500, 500}, kRate);
+    look.turn(with, {{500, 500}, {0.1, 0.1}}, kRate);
     look.place({90, 0, 1});
     CHECK((look.take() == LookTurn{}));
     CHECK((tick(look, with, 700, 700) == LookTurn{})); // gathered before the poll heard of it
@@ -151,7 +170,7 @@ void a_late_picture_turns_the_view() {
     float view[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     dfs::sys::turn_view(look.late().m, view);
     CHECK(view[0] == 1.0f && view[2] == 0.0f);
-    look.turn(with, {1000, 0}, kRate); // 22 degrees to the right
+    look.turn(with, {.counts = {1000, 0}}, kRate); // 22 degrees to the right
     dfs::sys::turn_view(look.late().m, view);
     const double angle = 22.0 * std::numbers::pi / 180.0;
     // What was straight ahead, at minus one on the z axis, now stands to the left.
@@ -172,7 +191,7 @@ constexpr Edition kEditions[] = {
     {"us-1.1", 0x27E1F0, 0x27C100, 0x27B2D8, 0x3A40A4, 0x312CA8, 0x3A2A30, 0x3A405C},
     {"eu", 0x281570, 0x27F460, 0x27E638, 0x3C9C8C, 0x31E2E8, 0x3C89B0, 0x3C9C3C}};
 constexpr uint32_t kPlayer = 0x800000, kFov = 0x104, kHeading = 0x114, kPitch = 0x11c,
-                   kTurnMode = 0x120, kMoveState = 0x128;
+                   kTurnMode = 0x120, kMoveState = 0x128, kAiming = 0x320;
 /** The level in which the guest maps every player by its table. */
 constexpr uint32_t kTableLevel = 102;
 
@@ -293,8 +312,11 @@ void the_host_follows_the_guest(const Edition &at) {
     tick(look, options(), 0); // hears of the last placement
     g_stick = 45;
     put(kPlayer + kPitch, 49.0f);
+    put(kPlayer + kAiming, 1u);
+    CHECK(!look.aiming());
     call(at.player_tick);
     g_stick = 0;
+    CHECK(look.aiming());
     const LookTurn turn = tick(look, options(), 100, -1000);
     CHECK(near(degrees(turn.yaw), -100 * kDegreesPerCount, 1e-4));
     CHECK(near(degrees(turn.pitch), 1, 1e-4)); // one degree is left to the limit
@@ -340,6 +362,7 @@ int main() {
     test_begin();
     every_count_turns_in_its_own_tick();
     the_options_shape_the_turn();
+    the_gyro_adds_to_the_mouse();
     a_placement_resets_the_mailbox();
     the_guest_keeps_its_limits();
     a_late_picture_turns_the_view();

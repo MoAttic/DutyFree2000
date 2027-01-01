@@ -129,11 +129,13 @@ void game_set_room_hooks(const GameRoomHooks &hooks);
 struct GameLookTurn {
     int32_t yaw = 0, pitch = 0;
 };
-/** The view of a player: the guest controller that drives it, its angles in degrees and the share
- *  of the normal field of view it shows, which a scope makes smaller. */
+/** The view of a player: the guest controller that drives it, its angles in degrees, the share of
+ *  the normal field of view it shows, which a scope makes smaller, and whether the player aims with
+ *  the crosshair. */
 struct GameView {
     uint32_t controller = 0;
     float heading = 0, pitch = 0, zoom = 1;
+    bool aiming = false;
 };
 /** Lets the host turn the view of a player beside its sticks. Empty members leave the view to the
  *  guest, and then no guest byte changes. */

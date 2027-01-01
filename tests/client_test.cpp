@@ -7,6 +7,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdlib>
+#include <numbers>
 #include <vector>
 
 constexpr MoTechTickRate kFieldRate = {60000, 1001 * MOTECH_NS_PER_SECOND};
@@ -26,6 +27,9 @@ static void frame(const InputOptions &options, const binding::Assignment &device
     MoTechInputEvent event{};
     while (api.poll(api.self, &event) == 1)
         pads.handle(event);
+    MoTechSensorEvent reading{};
+    while (api.poll_sensor(api.self, &reading) == 1)
+        pads.sense(reading);
     pads.present_later(options, use_mouse);
     for (unsigned player = 0; player < kInputPlayers; ++player)
         pads.commit(player, kFieldRate);
@@ -207,6 +211,192 @@ static void a_free_mouse_turns_nothing() {
     binding::pads().release();
 }
 
+// ---- the gyro
+constexpr uint32_t kFirstPad = 7, kSecondPad = 9;
+constexpr uint64_t kReadingNs = 4'000'000;
+
+/** Ten readings of a gyro that turns evenly, 40 ms in all. */
+static void spin(uint32_t device, MoTechVec3 rate) {
+    static uint64_t now = 1'000'000'000;
+    for (int i = 0; i < 10; ++i) {
+        now += kReadingNs;
+        host_input().sensor({now, device, MOTECH_INPUT_GYRO, rate});
+    }
+}
+
+/** Tells whether an angle is so many radians. */
+static bool radians(int32_t units, double angle) {
+    return std::abs(units * 2.0 * std::numbers::pi / 4294967296.0 - angle) < 1e-6;
+}
+
+/** The options and devices of one player with a gamepad whose gyro is always on. */
+static InputOptions gyro_options(binding::Assignment &devices) {
+    InputOptions options = mouse_options(devices);
+    options.gyro_mode = MOTECH_GYRO_ALWAYS_ON;
+    options.gyro_sensitivity = options.gyro_vertical_ratio = 100;
+    options.bindings[1][kGyroAction][0] = InputOptions::default_binding;
+    devices[0] = {true, true, 0, kFirstPad};
+    // The first reading of a gamepad has no time before it, so it only starts the clock.
+    frame(options, devices, {PadSnapshot{}});
+    spin(kFirstPad, {});
+    frame(options, devices, {PadSnapshot{}});
+    assert(pad_input(0).look == LookTurn{});
+    return options;
+}
+
+/** The stick, the mouse and the gyro turn the view in one tick, and none takes from another. */
+static void the_stick_and_the_gyro_turn_together() {
+    binding::Assignment one{};
+    InputOptions options = gyro_options(one);
+    PadSnapshot pad{};
+    pad.axes = {0, 0, 32767, -32768};
+    spin(kFirstPad, {0.5f, 1, 0});
+    frame(options, one, {pad});
+    assert(pad_input(0).axes[0] == 255 && pad_input(0).axes[1] == 0);
+    assert(radians(pad_input(0).look.yaw, 0.04) && radians(pad_input(0).look.pitch, 0.02));
+    // A second tick of the same frame keeps the stick and turns by no reading twice.
+    binding::pads().commit(0, kFieldRate);
+    assert(pad_input(0).axes[0] == 255 && pad_input(0).look == LookTurn{});
+    // The mouse adds to both.
+    spin(kFirstPad, {0, 1, 0});
+    host_input().motion(-100, 0);
+    frame(options, one, {pad});
+    const double counts = 100 * 0.022 * std::numbers::pi / 180.0;
+    assert(pad_input(0).axes[0] == 255 && radians(pad_input(0).look.yaw, 0.04 + counts));
+    pad_clear();
+    binding::pads().release();
+}
+
+/** The scales and the two flips shape the turn, each axis by itself, and leave the stick alone. */
+static void the_gyro_settings_shape_the_turn() {
+    binding::Assignment one{};
+    InputOptions options = gyro_options(one);
+    const auto turn = [&] {
+        spin(kFirstPad, {1, 1, 0});
+        frame(options, one, {PadSnapshot{}});
+        return pad_input(0).look;
+    };
+    options.gyro_sensitivity = 1000;
+    options.gyro_vertical_ratio = 50;
+    LookTurn look = turn();
+    assert(radians(look.yaw, 0.4) && radians(look.pitch, 0.2));
+    options.gyro_sensitivity = 25;
+    options.gyro_vertical_ratio = 100;
+    look = turn();
+    assert(radians(look.yaw, 0.01) && radians(look.pitch, 0.01));
+    options.gyro_sensitivity = 100;
+    options.gyro_invert_x = 1;
+    look = turn();
+    assert(radians(look.yaw, -0.04) && radians(look.pitch, 0.04));
+    options.gyro_invert_x = 0;
+    options.gyro_invert_y = 1;
+    look = turn();
+    assert(radians(look.yaw, 0.04) && radians(look.pitch, -0.04));
+    // The flips of the stick and of the mouse are settings of their own.
+    options.gyro_invert_y = 0;
+    options.invert_look = options.invert_y = 1;
+    look = turn();
+    assert(radians(look.pitch, 0.04) && pad_input(0).axes[1] == 128);
+    pad_clear();
+    binding::pads().release();
+}
+
+/** A gamepad that lies flat turns the view around the vertical of the room in Player space, and
+ *  around its own up axis in Local space. */
+static void the_space_picks_the_axis() {
+    binding::Assignment one{};
+    InputOptions options = gyro_options(one);
+    host_input().sensor({1, kFirstPad, MOTECH_INPUT_ACCEL, {0, 0, 9.8f}});
+    spin(kFirstPad, {0, 0, 1});
+    frame(options, one, {PadSnapshot{}});
+    assert(radians(pad_input(0).look.yaw, 0.04));
+    options.gyro_space = MOTECH_GYRO_SPACE_LOCAL;
+    spin(kFirstPad, {0, 0, 1});
+    frame(options, one, {PadSnapshot{}});
+    assert(radians(pad_input(0).look.yaw, 0));
+    pad_clear();
+    binding::pads().release();
+}
+
+/** Each mode listens to what it names: nothing, the aim of the guest or the Gyro button. */
+static void the_mode_picks_when_the_gyro_turns() {
+    binding::Assignment one{};
+    InputOptions options = gyro_options(one);
+    const auto turns = [&](int mode, bool button) {
+        options.gyro_mode = mode;
+        PadSnapshot pad{};
+        pad.buttons = button ? 1u << (binding::Touchpad - binding::pad) : 0u;
+        frame(options, one, {pad});
+        spin(kFirstPad, {0, 1, 0});
+        frame(options, one, {pad});
+        assert(pad_held(0) == 0); // the guest has no such button
+        return pad_input(0).look.yaw != 0;
+    };
+    assert(!turns(MOTECH_GYRO_OFF, false) && !turns(MOTECH_GYRO_OFF, true));
+    assert(turns(MOTECH_GYRO_ALWAYS_ON, false) && turns(MOTECH_GYRO_ALWAYS_ON, true));
+    assert(!turns(MOTECH_GYRO_HOLD_TO_ENABLE, false) && turns(MOTECH_GYRO_HOLD_TO_ENABLE, true));
+    assert(turns(MOTECH_GYRO_HOLD_TO_PAUSE, false) && !turns(MOTECH_GYRO_HOLD_TO_PAUSE, true));
+    assert(!turns(MOTECH_GYRO_WHILE_AIMING, false) && !turns(MOTECH_GYRO_WHILE_AIMING, true));
+    binding::pads().look(0).settle({0, 0, 1, true});
+    assert(turns(MOTECH_GYRO_WHILE_AIMING, false));
+    binding::pads().look(0).settle({0, 0, 1, false});
+    assert(!turns(MOTECH_GYRO_WHILE_AIMING, false));
+    pad_clear();
+    binding::pads().release();
+}
+
+/** Each gamepad turns the view of its own player. A reading outside of play, of an unknown gamepad
+ *  or without a number turns none, and a new gamepad in a seat starts anew. */
+static void readings_find_their_player() {
+    binding::Assignment two{};
+    const InputOptions options = gyro_options(two);
+    two[1] = {true, false, 1, kSecondPad};
+    const std::vector<PadSnapshot> pads(2);
+    frame(options, two, pads);
+    spin(kSecondPad, {});
+    frame(options, two, pads);
+    spin(kSecondPad, {0, 1, 0});
+    spin(kSecondPad + 1, {0, 1, 0});
+    host_input().sensor({1, kFirstPad, MOTECH_INPUT_GYRO, {NAN, 0, 0}});
+    frame(options, two, pads);
+    assert(pad_input(0).look == LookTurn{} && radians(pad_input(0, 1).look.yaw, 0.04));
+    spin(kSecondPad, {0, 1, 0});
+    frame(options, two, pads, false);
+    assert(pad_input(0, 1).look == LookTurn{});
+    frame(options, two, pads);
+    assert(pad_input(0, 1).look == LookTurn{});
+    two[1].sensor = kSecondPad + 1;
+    spin(kSecondPad + 1, {0, 1, 0});
+    frame(options, two, pads);
+    assert(radians(pad_input(0, 1).look.yaw, 0.036)); // nine times lie between ten readings
+    // The menu took the devices, so nothing that waited turns the view later.
+    spin(kSecondPad + 1, {0, 1, 0});
+    host_input().mute(pads);
+    frame(options, two, pads);
+    assert(pad_input(0, 1).look == LookTurn{});
+    pad_clear();
+    binding::pads().release();
+}
+
+/** The plugin is a full table of the sensor part, and passes the switch on to the host. */
+static void the_plugin_offers_sensors() {
+    const MoTechInputApi &api = host_input().api();
+    MoTechPluginInfo info{};
+    info.table = MOTECH_TABLE_HEADER(MoTechPluginInfo);
+    info.kind = MOTECH_PLUGIN_INPUT;
+    info.api_size = sizeof api;
+    info.name = "test";
+    info.api = &api;
+    assert(motech_input_sensors(&info) == &api);
+    assert(api.set_sensor_enabled(api.self, kFirstPad, true) == MOTECH_ERR_NOT_FOUND);
+    host_input().sensor_switch([](uint32_t device, bool enabled) {
+        return device == kFirstPad && enabled ? MOTECH_OK : MOTECH_ERR_UNSUPPORTED;
+    });
+    assert(api.set_sensor_enabled(api.self, kFirstPad, true) == MOTECH_OK);
+    assert(api.set_sensor_enabled(api.self, kSecondPad, true) == MOTECH_ERR_UNSUPPORTED);
+    host_input().sensor_switch(nullptr);
+}
+
 // A console bind names a key as MoTech does, so the plugin has to report that code.
 static void keys_have_console_names() {
     const struct {
@@ -320,6 +510,12 @@ static int test_main() {
     the_mouse_buttons_fire();
     a_frame_of_two_ticks_turns_once();
     a_free_mouse_turns_nothing();
+    the_stick_and_the_gyro_turn_together();
+    the_gyro_settings_shape_the_turn();
+    the_space_picks_the_axis();
+    the_mode_picks_when_the_gyro_turns();
+    readings_find_their_player();
+    the_plugin_offers_sensors();
     keys_have_console_names();
 
     sound_reset();

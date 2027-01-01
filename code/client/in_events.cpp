@@ -2,6 +2,7 @@
 // The Input plugin of the engine: host device changes as a queue of MoTech events.
 #include "in_events.h"
 #include <algorithm>
+#include <cmath>
 
 namespace {
 constexpr unsigned kPadButtons = 32;
@@ -10,20 +11,42 @@ constexpr unsigned kPadButtons = 32;
 MoTechInputEvent level_event(MoTechInputSource source, float value) {
     return {source.type, source.device, source.code, value, 0.0f, 0.0f};
 }
-} // namespace
 
-/** Points the table at this object. */
-HostInput::HostInput() : api_{this, poll} {}
-
-/** The poll entry of the table. */
-int HostInput::poll(void *self, MoTechInputEvent *event) {
-    auto &queue = static_cast<HostInput *>(self)->queue_;
+/** Hands out the oldest entry of a queue. One when it did, and zero for an empty queue. */
+template <class Item> int take_first(std::deque<Item> &queue, Item *out) {
     if (queue.empty()) {
         return 0;
     }
-    *event = queue.front();
+    *out = queue.front();
     queue.pop_front();
     return 1;
+}
+} // namespace
+
+/** Points the table at this object. */
+HostInput::HostInput() : api_{this, poll, poll_sensor, set_sensor_enabled} {}
+
+/** The poll entry of the table. */
+int HostInput::poll(void *self, MoTechInputEvent *event) {
+    return take_first(static_cast<HostInput *>(self)->queue_, event);
+}
+
+/** The poll_sensor entry of the table. */
+int HostInput::poll_sensor(void *self, MoTechSensorEvent *event) {
+    return take_first(static_cast<HostInput *>(self)->readings_, event);
+}
+
+/** The set_sensor_enabled entry of the table. */
+int HostInput::set_sensor_enabled(void *self, uint32_t device, bool enabled) {
+    const SensorSwitch turn = static_cast<HostInput *>(self)->switch_;
+    return turn != nullptr ? turn(device, enabled) : MOTECH_ERR_NOT_FOUND;
+}
+
+void HostInput::sensor(const MoTechSensorEvent &reading) {
+    const MoTechVec3 &value = reading.value;
+    if (std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z)) {
+        readings_.push_back(reading);
+    }
 }
 
 void HostInput::button(MoTechInputSource source, bool down) {
@@ -97,6 +120,7 @@ void HostInput::release_all() {
 
 void HostInput::mute(const std::vector<PadSnapshot> &pads) {
     queue_.clear();
+    readings_.clear();
     keys_.reset();
     mouse_.reset();
     wheel_ = {};

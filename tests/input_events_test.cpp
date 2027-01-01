@@ -21,6 +21,11 @@ struct FakeSdl {
     int waited_ms = 0;
     int audio_events = 0;
     uint16_t low = 0, high = 0;
+    /** The gamepads with a gyro and with an accelerometer, the sensors that run, and the one that
+     *  refuses to. */
+    std::set<SDL_JoystickID> gyros{4}, accels{4};
+    std::set<std::pair<SDL_JoystickID, SDL_SensorType>> running;
+    SDL_SensorType broken = SDL_SENSOR_INVALID;
 };
 FakeSdl g_sdl;
 
@@ -95,6 +100,18 @@ Sint16 SDL_GetGamepadAxis(SDL_Gamepad *, SDL_GamepadAxis axis) {
 bool SDL_RumbleGamepad(SDL_Gamepad *, Uint16 low, Uint16 high, Uint32) {
     g_sdl.low = low;
     g_sdl.high = high;
+    return true;
+}
+bool SDL_GamepadHasSensor(SDL_Gamepad *pad, SDL_SensorType type) {
+    return (type == SDL_SENSOR_GYRO ? g_sdl.gyros : g_sdl.accels).contains(id_of(pad));
+}
+bool SDL_SetGamepadSensorEnabled(SDL_Gamepad *pad, SDL_SensorType type, bool enabled) {
+    if (type == g_sdl.broken)
+        return false;
+    if (enabled)
+        g_sdl.running.insert({id_of(pad), type});
+    else
+        g_sdl.running.erase({id_of(pad), type});
     return true;
 }
 const char *SDL_GetScancodeName(SDL_Scancode code) {
@@ -202,6 +219,42 @@ void a_gamepad_is_opened_once_and_read_through() {
     CHECK(out.type == EventType::Axis && out.code == SDL_GAMEPAD_AXIS_LEFTY && out.value == -7);
 }
 
+/** The readings keep the time, the gamepad and the axes of SDL. Other sensors are no reading. */
+void sensor_readings_are_mapped() {
+    SDL_Event in = of(SDL_EVENT_GAMEPAD_SENSOR_UPDATE);
+    in.gsensor.which = 5;
+    in.gsensor.sensor = SDL_SENSOR_GYRO;
+    in.gsensor.sensor_timestamp = 123456789;
+    in.gsensor.data[0] = 1;
+    in.gsensor.data[1] = -2;
+    in.gsensor.data[2] = 3;
+    Event out = translated(in);
+    CHECK(out.type == EventType::Sensor && out.reading.type == MOTECH_INPUT_GYRO);
+    CHECK(out.reading.timestamp_ns == 123456789 && out.reading.device_id == 5);
+    CHECK(out.reading.value.x == 1 && out.reading.value.y == -2 && out.reading.value.z == 3);
+    in.gsensor.sensor = SDL_SENSOR_ACCEL;
+    CHECK(translated(in).reading.type == MOTECH_INPUT_ACCEL);
+    in.gsensor.sensor = SDL_SENSOR_GYRO_L;
+    CHECK(translated(in).type == EventType::Other);
+}
+
+/** Both sensors start and stop together, and a gamepad without a gyro says so. */
+void gamepad_sensors_are_switched() {
+    using dfs::sys::pad_sensors;
+    translated(device(SDL_EVENT_GAMEPAD_ADDED, 4));
+    CHECK(dfs::sys::pad_id(0) == 0 && dfs::sys::pad_id(1) == 5 && dfs::sys::pad_id(2) == 4);
+    CHECK(pad_sensors(6, true) == MOTECH_ERR_NOT_FOUND);
+    CHECK(pad_sensors(5, true) == MOTECH_ERR_UNSUPPORTED && g_sdl.running.empty());
+    CHECK(pad_sensors(4, true) == MOTECH_OK && g_sdl.running.size() == 2);
+    CHECK(pad_sensors(4, false) == MOTECH_OK && g_sdl.running.empty());
+    g_sdl.broken = SDL_SENSOR_ACCEL;
+    CHECK(pad_sensors(4, true) == MOTECH_ERR_IO && g_sdl.running.empty());
+    g_sdl.accels.clear();
+    CHECK(pad_sensors(4, true) == MOTECH_OK && g_sdl.running.size() == 1);
+    g_sdl.broken = SDL_SENSOR_GYRO;
+    CHECK(pad_sensors(4, true) == MOTECH_ERR_IO);
+}
+
 void scan_codes_are_named_inside_the_table() {
     CHECK(dfs::sys::key_name(SDL_SCANCODE_W) == "W");
     CHECK(dfs::sys::key_name(0).empty() && dfs::sys::key_name(SDL_SCANCODE_COUNT).empty());
@@ -213,6 +266,8 @@ int main() {
     window_key_and_mouse_events_are_mapped();
     an_empty_queue_waits_one_field_or_marks_the_poll();
     a_gamepad_is_opened_once_and_read_through();
+    sensor_readings_are_mapped();
+    gamepad_sensors_are_switched();
     scan_codes_are_named_inside_the_table();
     return test_finish();
 }

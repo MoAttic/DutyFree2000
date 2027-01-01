@@ -3,7 +3,8 @@
 // a byte with a dead zone. The host adds the turn of the mouse to the same two angles right before
 // that, so the guest still holds its own limits, moves, aims and draws with the turned view. The
 // record follows PlayerRecord of the TimeSplitters decompilation (player_layout.h), whose start is
-// the same in all three editions: turn[0] is the heading and turn[2] the pitch, in degrees.
+// the same in all three editions: turn[0] is the heading and turn[2] the pitch, in degrees. Its
+// word aiming is not zero while the player aims with the crosshair, in both aim modes of the game.
 #include "g_native.h"
 #include "g_public.h"
 #include <cmath>
@@ -12,7 +13,7 @@
 
 namespace {
 constexpr uint32_t kPlayerHeading = 0x114, kPlayerPitch = 0x11c, kPlayerTurnMode = 0x120,
-                   kPlayerMoveState = 0x128;
+                   kPlayerMoveState = 0x128, kPlayerAiming = 0x320;
 /** The turn mode in which the guest leaves the pitch to the player. In the others it may bring the
  *  view back to level while the player walks. */
 constexpr uint32_t kPitchByHand = 1;
@@ -78,7 +79,8 @@ GameView Call::playerView(uint32_t player) {
     return {playerController(player), *memory<float>(player + kPlayerHeading),
             *memory<float>(player + kPlayerPitch),
             *memory<float>(player + kPlayerFov) /
-                dfs_viewFov(static_cast<float>(kNormalFovDegrees))};
+                dfs_viewFov(static_cast<float>(kNormalFovDegrees)),
+            word(player + kPlayerAiming) != 0};
 }
 
 /** Turns the view of a player by what its mouse did since the last player tick. */

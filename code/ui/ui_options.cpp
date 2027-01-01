@@ -40,6 +40,14 @@ static constexpr int kCorpseFadeDefault = 600;
 static constexpr int kWideNumber = 9999;
 /** A full slider, in percent. */
 static constexpr int kFull = 100;
+/** The limits of the two gyro scales that MoTech takes, in percent, and the step of the first. */
+static constexpr int kGyroSensitivityMin = static_cast<int>(MOTECH_GYRO_SENSITIVITY_MIN * kFull);
+static constexpr int kGyroSensitivityMax = static_cast<int>(MOTECH_GYRO_SENSITIVITY_MAX * kFull);
+static constexpr int kGyroSensitivityStep = 25;
+static constexpr int kGyroVerticalMin = static_cast<int>(MOTECH_GYRO_VERTICAL_MIN * kFull);
+static constexpr int kGyroVerticalMax = static_cast<int>(MOTECH_GYRO_VERTICAL_MAX * kFull);
+/** The Gyro page names every mode and space of MoTech. */
+static_assert(MOTECH_GYRO_MODE_COUNT == 5 && MOTECH_GYRO_SPACE_COUNT == 2);
 /** The value a setting shows while the program picks for itself. */
 static constexpr const char *kAutoText = "Auto";
 /** See the header: the MoTech choices of the monitor as setting values. */
@@ -208,6 +216,15 @@ static const std::vector<OptionsField> &control_fields() {
         CHOICE(Sticks, stick_layout, "Stick layout", 0, "Default", "Southpaw"),
         SLIDER(Sticks, move_deadzone, "Move dead zone", 12, 0, 50, 1),
         SLIDER(Sticks, look_deadzone, "Look dead zone", 12, 0, 50, 1),
+        CHOICE(Gyro, gyro_mode, "Gyro aim", MOTECH_GYRO_OFF, "Off", "Always On", "While Aiming",
+               "Hold to Enable", "Hold to Pause"),
+        SLIDER(Gyro, gyro_sensitivity, "Real world sensitivity", kFull, kGyroSensitivityMin,
+               kGyroSensitivityMax, kGyroSensitivityStep),
+        SLIDER(Gyro, gyro_vertical_ratio, "Vertical ratio", kFull, kGyroVerticalMin,
+               kGyroVerticalMax, 5),
+        TOGGLE(Gyro, gyro_invert_x, "Invert x", 0),
+        TOGGLE(Gyro, gyro_invert_y, "Invert y", 0),
+        CHOICE(Gyro, gyro_space, "Gyro space", MOTECH_GYRO_SPACE_PLAYER, "Player", "Local"),
         TOGGLE(Gamepad, rumble, "Rumble", 1),
         SLIDER(Gamepad, rumble_power, "Rumble power", 100, 0, 100, 5),
         SLIDER(Mouse, mouse_sensitivity, "Sensitivity", 100, 25, 200, 5),
@@ -341,8 +358,8 @@ dfs::sys::Diagnostics diagnostics_of(const TsOptions &options) {
 /** Names the bindable actions in the order the binding table stores them. */
 const std::array<const char *, kBindableActions> &options_actions() {
     static const std::array<const char *, kBindableActions> names = {
-        "Select", "L3", "R3", "Start", "Up",       "Right",  "Down",  "Left",
-        "L2",     "R2", "L1", "R1",    "Triangle", "Circle", "Cross", "Square"};
+        "Select", "L3", "R3", "Start",    "Up",     "Right", "Down",   "Left", "L2",
+        "R2",     "L1", "R1", "Triangle", "Circle", "Cross", "Square", "Gyro"};
     return names;
 }
 
@@ -361,10 +378,10 @@ TsOptions::TsOptions() {
 /** Gives the name of a tab, or of a page as its tab lists it, indexed by the page value. */
 static const char *page_name(Page page) {
     static constexpr const char *names[] = {
-        "VIDEO",    "SOUND",  "CONTROLS",     "GAME",     "CHEATS",  "DEVELOPER", "Display",
-        "Graphics", "HUD",    "Volume",       "Output",   "Players", "Ports",     "Gamepad",
-        "Sticks",   "Mouse",  "Mouse motion", "Keyboard", "Buttons", "Edition",   "Memory cards",
-        "Bodies",   "Cheats", "Runtime",      "Capture",  "Logs"};
+        "VIDEO",        "SOUND",  "CONTROLS", "GAME",         "CHEATS",   "DEVELOPER", "Display",
+        "Graphics",     "HUD",    "Volume",   "Output",       "Players",  "Ports",     "Gamepad",
+        "Sticks",       "Gyro",   "Mouse",    "Mouse motion", "Keyboard", "Buttons",   "Edition",
+        "Memory cards", "Bodies", "Cheats",   "Runtime",      "Capture",  "Logs"};
     static_assert(std::size(names) == static_cast<size_t>(Page::Logs) + 1);
     return names[static_cast<int>(page)];
 }
@@ -430,7 +447,7 @@ std::span<const Page> pages_of(Page tab) {
     using enum Page;
     static constexpr std::array video = {Display, Graphics, Hud};
     static constexpr std::array sound = {Volume, Output};
-    static constexpr std::array controls = {Players, Ports,  Gamepad,  Sticks,
+    static constexpr std::array controls = {Players, Ports,  Gamepad,  Sticks, Gyro,
                                             Mouse,   Motion, Keyboard, Buttons};
     static constexpr std::array game = {Edition, Cards, Bodies};
     static constexpr std::array cheats = {Unlocks};
@@ -515,6 +532,10 @@ static std::string value_text(const OptionsField &field, int current) {
         }
         const auto size = dfs::sys::resolution_size(current);
         return std::to_string(size.w) + "x" + std::to_string(size.h);
+    }
+    if (field.member == &TsOptions::gyro_sensitivity) {
+        const std::string part = std::to_string(kFull + current % kFull);
+        return std::to_string(current / kFull) + "." + part.substr(1) + "x";
     }
     if (field.choices.empty()) {
         return std::to_string(current);

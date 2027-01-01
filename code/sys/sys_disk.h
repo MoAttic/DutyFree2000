@@ -25,6 +25,9 @@ void make_folder(const std::filesystem::path &path);
 std::filesystem::path real_path(const std::filesystem::path &path);
 /** Removes a file or a folder with all it holds. False when the host refuses. */
 [[nodiscard]] bool remove_tree(const std::filesystem::path &path);
+/** Moves a file to another path of the same volume in one step and replaces the file there. False
+ *  when the host refuses, and then both stay as they were. */
+[[nodiscard]] bool move_file(const std::filesystem::path &from, const std::filesystem::path &to);
 /** Replaces a file in one step with one that only the user of the process can read, and makes the
  *  folders above it. Answers a MoTech status. */
 [[nodiscard]] int write_private(const std::filesystem::path &path, std::string_view bytes);

@@ -51,6 +51,9 @@ close in order. Stable first light needs all five and the frame time floors.
 - Milestone D, native mouse look. Done. `binding::MouseLook` (`code/client/in_look.h`) turns a `motech_look` at every
   input poll, and the hook on `playerTick` adds the turn to the two view angles of the guest. A spawn, a teleport or a
   camera cut resets it. The turn travels in the MoTech command and in a recorded demo. `look_test`.
+  The gyro of a gamepad joins the same turn: `binding::GyroAim` (`code/client/in_gyro.h`) runs each reading through
+  `motech_gyro`, beside the mouse and the sticks of the guest. The sensors run only in play and with Gyro aim on.
+  `client_test`, `window_input_test`. No test uses a real gamepad.
 - Milestone E, interpolation with Widescreen, Field of View and Frame Limit on desktop and native hosts. Built so far:
   - Hor plus: `dfs_matrixPerspective` widens the horizontal axis by the output aspect over 4 by 3 and keeps the
     vertical field. `dfs_viewSet` passes it and `tanX` follows, so culling matches the picture. `view_test`.

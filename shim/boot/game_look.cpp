@@ -22,7 +22,12 @@ bool usable(const GameView &view) {
     return std::isfinite(view.heading) && std::isfinite(view.pitch) && std::isfinite(view.zoom);
 }
 
-/** Gives the guest what the mouse turned since the last player tick. */
+/** The view of the guest as the input side takes it. */
+GuestView seen(const GameView &view) {
+    return {view.heading, view.pitch, view.zoom, view.aiming};
+}
+
+/** Gives the guest what the mouse and the gyro turned since the last player tick. */
 GameLookTurn take(uint32_t controller) {
     const LookTurn turn = pad_take_look(controller);
     return {turn.yaw, turn.pitch};
@@ -31,7 +36,7 @@ GameLookTurn take(uint32_t controller) {
 /** Lets the look go on from where the guest ended its tick. */
 void settled(const GameView &view) {
     if (binding::MouseLook *look = look_of(view.controller); look && usable(view)) {
-        look->settle({view.heading, view.pitch, view.zoom});
+        look->settle(seen(view));
     }
 }
 
@@ -39,7 +44,7 @@ void settled(const GameView &view) {
 void placed(const GameView &view) {
     (void)pad_take_look(view.controller); // it was meant for the view before
     if (binding::MouseLook *look = look_of(view.controller); look && usable(view)) {
-        look->place({view.heading, view.pitch, view.zoom});
+        look->place(seen(view));
     }
 }
 

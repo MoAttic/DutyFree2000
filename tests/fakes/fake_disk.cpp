@@ -169,6 +169,17 @@ bool remove_tree(const fs::path &path) {
     return true;
 }
 
+bool move_file(const fs::path &from, const fs::path &to) {
+    const std::string source = dfs::test::key(from), target = dfs::test::key(to);
+    if (path_kind(to) == MOTECH_FS_DIR ||
+        !fake_disk().folders.contains(dfs::test::parent_of(target))) {
+        return false;
+    }
+    fake_disk().files[target] = fake_disk().files.at(source);
+    fake_disk().files.erase(source);
+    return true;
+}
+
 Read read_file(const fs::path &path, std::string &out) {
     const auto kind = path_kind(path);
     if (kind != MOTECH_FS_FILE) {

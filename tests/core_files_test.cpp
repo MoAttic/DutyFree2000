@@ -51,6 +51,17 @@ static void table_checks(const fs::path &root) {
     assert(table_read(table, "dir/secret", 3, out) == MOTECH_OK && out == "key");
     assert(table.write_private(table.self, "dir", "x", 1) == MOTECH_ERR_IO);
     assert(table.write_private(table.self, "link", "x", 1) == MOTECH_ERR_INVALID);
+    // A move replaces the file there, and a refused one leaves both.
+    assert(table.write(table.self, "new", "new", 3) == MOTECH_OK);
+    assert(table.move(table.self, "new", "dir/secret") == MOTECH_OK);
+    assert(table.kind(table.self, "new") == MOTECH_FS_MISSING);
+    assert(table_read(table, "dir/secret", 3, out) == MOTECH_OK && out == "new");
+    assert(table.move(table.self, "new", "file") == MOTECH_ERR_NOT_FOUND);
+    assert(table.move(table.self, "dir", "file") == MOTECH_ERR_NOT_FOUND);
+    assert(table.move(table.self, "link", "file") == MOTECH_ERR_INVALID);
+    assert(table.move(table.self, "file", "link") == MOTECH_ERR_INVALID);
+    assert(table.move(table.self, "file", "absent/file") == MOTECH_ERR_IO);
+    assert(table.kind(table.self, "file") == MOTECH_FS_FILE);
     int count = 0;
     auto visit = [](void *user, const char *) {
         ++*static_cast<int *>(user);

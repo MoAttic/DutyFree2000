@@ -27,6 +27,7 @@ enum class Page {
     Ports,
     Gamepad,
     Sticks,
+    Gyro,
     Mouse,
     Motion,
     Keyboard,

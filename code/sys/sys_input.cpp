@@ -175,6 +175,23 @@ bool translate_gamepad(const SDL_Event &event, Event &out) {
         return false;
     }
 }
+
+/** Maps a reading of a gyro or an accelerometer, and false when the event is not one of them. SDL
+ *  reports the axes, the units and the time of the hardware as MoTech takes them. */
+bool translate_sensor(const SDL_Event &event, Event &out) {
+    const SDL_GamepadSensorEvent &from = event.gsensor;
+    if (event.type != SDL_EVENT_GAMEPAD_SENSOR_UPDATE ||
+        (from.sensor != SDL_SENSOR_GYRO && from.sensor != SDL_SENSOR_ACCEL)) {
+        return false;
+    }
+    const auto type = from.sensor == SDL_SENSOR_GYRO ? MOTECH_INPUT_GYRO : MOTECH_INPUT_ACCEL;
+    out.type = EventType::Sensor;
+    out.reading = {from.sensor_timestamp,
+                   from.which,
+                   static_cast<uint32_t>(type),
+                   {from.data[0], from.data[1], from.data[2]}};
+    return true;
+}
 } // namespace
 
 /** Names a scan code through SDL, empty for a code outside the table. */
@@ -202,6 +219,35 @@ PadInfo pad_info(int index) {
     }
     const auto *name = SDL_GetGamepadName(pad);
     return {int(SDL_GetJoystickID(joystick)), prompt_family(pad), name ? name : "Gamepad"};
+}
+
+/** Gives the number SDL counts an open gamepad by, zero when the index is missing. */
+uint32_t pad_id(int index) {
+    auto *pad = controller(index);
+    return pad ? SDL_GetGamepadID(pad) : 0;
+}
+
+/** Turns both sensors on or off. A gyro whose accelerometer fails to start is stopped again. */
+int pad_sensors(uint32_t id, bool enabled) {
+    const auto match = [&](SDL_Gamepad *pad) { return SDL_GetGamepadID(pad) == id; };
+    const auto it = std::find_if(g_controllers.begin(), g_controllers.end(), match);
+    if (it == g_controllers.end()) {
+        return MOTECH_ERR_NOT_FOUND;
+    }
+    if (!SDL_GamepadHasSensor(*it, SDL_SENSOR_GYRO)) {
+        return MOTECH_ERR_UNSUPPORTED;
+    }
+    if (!SDL_SetGamepadSensorEnabled(*it, SDL_SENSOR_GYRO, enabled)) {
+        return MOTECH_ERR_IO;
+    }
+    if (!SDL_GamepadHasSensor(*it, SDL_SENSOR_ACCEL) ||
+        SDL_SetGamepadSensorEnabled(*it, SDL_SENSOR_ACCEL, enabled)) {
+        return MOTECH_OK;
+    }
+    if (enabled) {
+        (void)SDL_SetGamepadSensorEnabled(*it, SDL_SENSOR_GYRO, false);
+    }
+    return MOTECH_ERR_IO;
 }
 
 /** Reads every button and axis of a gamepad, all zero when the index is missing. */
@@ -245,7 +291,8 @@ bool next_event(Event &out, bool wait) {
     out = {};
     // An event no table knows stays EventType::Other.
     const bool keyed = translate_window(event, out) || translate_keyboard(event, out);
-    (void)(keyed || translate_mouse(event, out) || translate_gamepad(event, out));
+    (void)(keyed || translate_mouse(event, out) || translate_gamepad(event, out) ||
+           translate_sensor(event, out));
     return true;
 }
 } // namespace dfs::sys

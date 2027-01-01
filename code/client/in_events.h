@@ -41,6 +41,14 @@ class HostInput {
     void wheel(bool up);
     /** Reports the state of a gamepad, counted from zero. */
     void gamepad(size_t index, const PadSnapshot &now);
+    /** Reports one reading of a motion sensor. One that holds no number is dropped. */
+    void sensor(const MoTechSensorEvent &reading);
+    /** Starts or stops the motion sensors of a device and answers a MoTech status. */
+    using SensorSwitch = int (*)(uint32_t device, bool enabled);
+    /** Installs what starts and stops the sensors. Without it no device has any. */
+    void sensor_switch(SensorSwitch turn) {
+        switch_ = turn;
+    }
     /** Lets go of the mouse buttons and drops the motion. */
     void release_mouse();
     /** Lets go of every key and mouse button. */
@@ -59,10 +67,14 @@ class HostInput {
         uint32_t muted = 0;
     };
     static int poll(void *self, MoTechInputEvent *event);
+    static int poll_sensor(void *self, MoTechSensorEvent *event);
+    static int set_sensor_enabled(void *self, uint32_t device, bool enabled);
     void button(MoTechInputSource source, bool down);
 
     MoTechInputApi api_;
+    SensorSwitch switch_ = nullptr;
     std::deque<MoTechInputEvent> queue_;
+    std::deque<MoTechSensorEvent> readings_;
     std::bitset<kScancodes> keys_;
     std::bitset<kMouseButtons> mouse_;
     std::array<bool, 2> wheel_{};

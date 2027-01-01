@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "in_gyro.h"
 #include "in_look.h"
 #include "sys/sys_motech.h"
 #include <array>
@@ -10,8 +11,12 @@
 
 /** How many players keep a device assignment and a plug state. */
 inline constexpr size_t kInputPlayers = 4;
+/** How many buttons the guest pad has, which are the first actions of each binding scheme. */
+inline constexpr size_t kGuestButtons = 16;
+/** The action after them, which the gyro modes with a button listen to. The guest never sees it. */
+inline constexpr size_t kGyroAction = kGuestButtons;
 /** How many actions each binding scheme lists. */
-inline constexpr size_t kBindableActions = 16;
+inline constexpr size_t kBindableActions = kGyroAction + 1;
 /** How many stick axes the guest pad has: right x, right y, left x and left y. */
 inline constexpr size_t kStickAxisCount = 4;
 /** How many default codes one action lists. */
@@ -25,6 +30,10 @@ struct InputOptions {
         look_deadzone{}, rumble{}, rumble_power{};
     int mouse_sensitivity{}, invert_y{}, raw_input{}, acceleration{}, accel_strength{}, smoothing{},
         vertical_ratio{};
+    /** A MoTechGyroMode and a MoTechGyroSpace value, and two scales in percent. At a sensitivity of
+     *  100 the view turns as far as the gamepad. */
+    int gyro_mode{}, gyro_space{}, gyro_sensitivity{}, gyro_vertical_ratio{}, gyro_invert_x{},
+        gyro_invert_y{};
     int walk_mode{}, weapon_wheel{}, number_keys{};
     std::array<int, kInputPlayers> devices{-1, -1, -1, -1};
     std::array<bool, kInputPlayers> plugged{true, true, true, true};
@@ -55,7 +64,29 @@ enum Key {
     RightShift = 229
 };
 /** The gamepad buttons in the order SDL numbers them, offset into the pad code range. */
-enum Button { A = pad, B, X, Y, Back, Guide, Start, L3, R3, LB, RB, DUp, DDown, DLeft, DRight };
+enum Button {
+    A = pad,
+    B,
+    X,
+    Y,
+    Back,
+    Guide,
+    Start,
+    L3,
+    R3,
+    LB,
+    RB,
+    DUp,
+    DDown,
+    DLeft,
+    DRight,
+    Misc,
+    Paddle1,
+    Paddle2,
+    Paddle3,
+    Paddle4,
+    Touchpad
+};
 /** The two keys and the pad axis that drive one stick axis. */
 struct StickAxis {
     int negative, positive, source;
@@ -90,6 +121,9 @@ bool trigger_down(int16_t raw, bool was_down);
 struct Devices {
     bool connected = false, keyboard = false;
     int gamepad = -1;
+    /** The number of the gamepad in its motion readings, zero without one. A gamepad that is
+     * plugged in again gets another one. */
+    uint32_t sensor = 0;
     bool operator==(const Devices &) const = default;
 };
 /** The devices of every player. */
@@ -112,7 +146,14 @@ class PlayerMap {
     void present_buttons() const;
     /** Writes the sticks to the guest pad of the player that is selected. */
     void present_sticks(const InputOptions &options);
-    /** Writes what the mouse turns the view by in this tick. A free mouse turns nothing. */
+    /** Takes one motion reading of the gamepad of the player. */
+    void sense(const InputOptions &options, const MoTechSensorEvent &reading);
+    /** Forgets what the gyro measured, since another gamepad takes the seat. */
+    void reset_gyro() {
+        gyro_.reset();
+    }
+    /** Writes what the mouse and the gyro turn the view by in this tick. Outside of play neither
+     *  turns anything. */
     void present_look(const InputOptions &options, bool use_mouse, MoTechTickRate rate);
     /** The mouse look, for the simulation and the late picture. */
     MouseLook &look() {
@@ -149,6 +190,7 @@ class PlayerMap {
     int walk_ = 0;
     std::array<int, 2> look_keys_{}, move_keys_{}, look_stick_{}, move_stick_{}, motion_{};
     MouseLook mouse_;
+    GyroAim gyro_;
     bool walking_ = false;
 };
 
@@ -163,6 +205,8 @@ class Pads {
     void release();
     /** Feeds one event of the engine to every player. */
     void handle(const MoTechInputEvent &event);
+    /** Hands a motion reading to the player who holds the gamepad. */
+    void sense(const MoTechSensorEvent &reading);
     /** Starts a frame of input. */
     void begin_frame();
     /** Asks the commits to present, since the events of the frame reach the maps at the top of the

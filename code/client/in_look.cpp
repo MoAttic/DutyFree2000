@@ -89,23 +89,25 @@ void MouseLook::follow(const MoTechLookTune &tune) {
     settled_ = false;
 }
 
-void MouseLook::turn(const InputOptions &options, MoTechSeatVec counts, MoTechTickRate rate) {
+void MouseLook::turn(const InputOptions &options, LookInput input, MoTechTickRate rate) {
     bool placed = false;
     accepted(motech_look_mailbox_accept(box_.get(), &live_, &placed));
     if (placed) {
-        counts = {};
+        input = {};
         smoothed_ = {};
         ticked_ = live_;
     }
-    const MoTechLookTune tune = look_tune(options, static_cast<double>(view_.zoom));
+    const auto zoom = static_cast<double>(view_.zoom);
+    const MoTechLookTune tune = look_tune(options, zoom);
     follow(tune);
     const float keep = static_cast<float>(options.smoothing) / kSmoothingDivisor;
-    smoothed_ = {counts.x * (1 - keep) + smoothed_.x * keep,
-                 counts.y * (1 - keep) + smoothed_.y * keep};
+    smoothed_ = {input.counts.x * (1 - keep) + smoothed_.x * keep,
+                 input.counts.y * (1 - keep) + smoothed_.y * keep};
     const Scale scale = mouse_degrees(options);
     const double full = kFullSpeedDegreesPerSecond / motech_tick_rate_hz(rate);
     accepted(motech_look_mouse(&live_, &tune, accelerated(options, smoothed_.x, scale.x, full),
                                accelerated(options, smoothed_.y, scale.y, full)));
+    accepted(motech_look_turn(&live_, &tune, {input.gyro.yaw * zoom, input.gyro.pitch * zoom}));
     accepted(motech_look_mailbox_publish(box_.get(), &live_));
 }
 

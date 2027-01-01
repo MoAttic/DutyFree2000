@@ -238,6 +238,7 @@ enum class EventType {
     Remap,
     Button,
     Axis,
+    Sensor,
     Timeout
 };
 /** One event with the fields its type uses and zero in the rest. */
@@ -246,6 +247,7 @@ struct Event {
     int code{}, value{}, x{}, y{};
     float dx{}, dy{}; /**< Mouse travel in raw counts, or wheel clicks. */
     bool repeat{};
+    MoTechSensorEvent reading{}; /**< One reading of a motion sensor. */
 };
 /** Takes the next event. With wait, an idle menu returns a Timeout event after one guest field so
  *  it redraws on the same cadence as the Android menu. False means the event queue failed. */
@@ -269,6 +271,12 @@ struct PadState {
 int pad_count();
 /** Describes the gamepad at a one based index, empty fields for an index out of range. */
 PadInfo pad_info(int index);
+/** The number that names the gamepad at a one based index in its motion readings, zero for an index
+ *  out of range. */
+uint32_t pad_id(int index);
+/** Starts or stops the gyro of a gamepad, and its accelerometer when it has one. Answers
+ *  MOTECH_ERR_NOT_FOUND without the gamepad and MOTECH_ERR_UNSUPPORTED without a gyro. */
+int pad_sensors(uint32_t id, bool enabled);
 /** Reads the gamepad at a one based index, all zero for an index out of range. */
 PadState pad_state(int index);
 /** Rumbles a gamepad for a short pulse and returns false when it cannot. */

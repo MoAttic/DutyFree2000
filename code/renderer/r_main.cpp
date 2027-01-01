@@ -126,7 +126,8 @@ bool works_everywhere(int TsOptions::*member) {
 /** Tells whether an option belongs to a setting that both host kinds share. */
 bool is_shared_option(const OptionsField &field, const TsOptions &next, int version) {
     const auto member = field.member;
-    const bool pad_page = field.page == Page::Gamepad || field.page == Page::Sticks;
+    const bool pad_page =
+        field.page == Page::Gamepad || field.page == Page::Sticks || field.page == Page::Gyro;
     const bool mouse_page = field.page == Page::Mouse || field.page == Page::Motion;
     const bool shared_page = field.page == Page::Players || pad_page || mouse_page;
     const bool cards = member == &TsOptions::memory_card_1 || member == &TsOptions::memory_card_2;

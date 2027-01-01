@@ -303,4 +303,10 @@ bool remove_tree(const fs::path &path) {
     fs::remove_all(path, error);
     return !error;
 }
+
+bool move_file(const fs::path &from, const fs::path &to) {
+    std::error_code error;
+    fs::rename(from, to, error);
+    return !error;
+}
 } // namespace dfs::sys

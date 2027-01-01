@@ -132,6 +132,21 @@ int table_remove_all(void *self, const char *path) {
     return guarded(
         [&]() -> int { return remove_tree(host_path(self, path)) ? MOTECH_OK : MOTECH_ERR_IO; });
 }
+
+/** The move entry of the table. It replaces the file at the new path in one step. */
+int table_move(void *self, const char *from, const char *to) {
+    return guarded([&]() -> int {
+        const auto source = host_path(self, from), target = host_path(self, to);
+        const auto kind = path_kind(source);
+        if (kind == MOTECH_FS_SYMLINK || path_kind(target) == MOTECH_FS_SYMLINK) {
+            return MOTECH_ERR_INVALID;
+        }
+        if (kind != MOTECH_FS_FILE) {
+            return MOTECH_ERR_NOT_FOUND;
+        }
+        return move_file(source, target) ? MOTECH_OK : MOTECH_ERR_IO;
+    });
+}
 } // namespace
 
 std::string portable_path(const fs::path &path) {
@@ -141,6 +156,6 @@ std::string portable_path(const fs::path &path) {
 
 HostFs::HostFs(fs::path root)
     : root_(std::move(root)),
-      table_{&root_,      table_kind, table_read,       table_write,
-             table_mkdir, table_list, table_remove_all, table_write_private} {}
+      table_{&root_,     table_kind,       table_read,          table_write, table_mkdir,
+             table_list, table_remove_all, table_write_private, table_move} {}
 } // namespace dfs::sys
