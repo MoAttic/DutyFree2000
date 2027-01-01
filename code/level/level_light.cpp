@@ -102,9 +102,9 @@ struct Mean {
     double count = 0;
 
     void add(const MoTechVec3 &value) {
-        color[0] += double{value.x};
-        color[1] += double{value.y};
-        color[2] += double{value.z};
+        color[0] += static_cast<double>(value.x);
+        color[1] += static_cast<double>(value.y);
+        color[2] += static_cast<double>(value.z);
         ++count;
     }
     MoTechVec3 mean() const {
@@ -207,9 +207,9 @@ SunFit fit_way(const std::vector<Sample> &samples, const Shade &shade, const MoT
     for (const Sample &sample : samples) {
         const float ahead = dot(way, sample.normal);
         const double facing =
-            ahead > 0.0f ? double{ahead * shade.sun_share(sun, sample.point, sample.normal)} : 0.0;
+            ahead > 0.0f ? static_cast<double>(ahead * shade.sun_share(sun, sample.point, sample.normal)) : 0.0;
         const std::array<double, kColorChannels> color{
-            double{sample.color.x}, double{sample.color.y}, double{sample.color.z}};
+            static_cast<double>(sample.color.x), static_cast<double>(sample.color.y), static_cast<double>(sample.color.z)};
         sum += facing;
         squares += facing * facing;
         for (size_t c = 0; c < kColorChannels; ++c) {
@@ -269,7 +269,7 @@ float clean_light(std::vector<Wish> &wishes, double all) {
               [](const Wish &a, const Wish &b) { return a.light < b.light; });
     double sum = 0;
     for (const Wish &wish : wishes) {
-        sum += double{wish.facing};
+        sum += static_cast<double>(wish.facing);
         if (sum >= all * kCleanShare) {
             return std::max(wish.light, 0.0f);
         }
@@ -303,7 +303,7 @@ MoTechVec3 sunlit_color(const Scene &scene, const Shade &shade, const MoTechLigh
             wishes[0].push_back({over.x / facing, facing});
             wishes[1].push_back({over.y / facing, facing});
             wishes[2].push_back({over.z / facing, facing});
-            all += double{facing};
+            all += static_cast<double>(facing);
         }
     }
     return {clean_light(wishes[0], all), clean_light(wishes[1], all), clean_light(wishes[2], all)};
@@ -404,8 +404,8 @@ void fit_vertex(const Scene &scene, const MoTechLightVertex &vertex, float exces
         total += sent[i];
     }
     for (size_t i = 0; i < fits.size(); ++i) {
-        fits[i].found += double{sent[i]} * double{excess};
-        fits[i].wanted += double{sent[i]} * double{total};
+        fits[i].found += static_cast<double>(sent[i]) * static_cast<double>(excess);
+        fits[i].wanted += static_cast<double>(sent[i]) * static_cast<double>(total);
     }
 }
 
