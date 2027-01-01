@@ -191,46 +191,42 @@ std::string disk_text(const fs::path &path) {
     return fake_disk().text(path);
 }
 
-void every_disc_format_extracts_every_edition() {
-    for (const std::string key : {"us-2.0", "us-1.1", "eu"}) {
-        const std::string boot = boot_of(key);
-        const auto iso = text_of(make_disc_image(boot, key, 0));
-        std::vector<std::pair<std::string, std::vector<uint8_t>>> discs{
-            {"game.iso", make_disc_image(boot, key, 0)},
-            {"mode1.bin", make_disc_image(boot, key, 1)},
-            {"mode2.bin", make_disc_image(boot, key, 2)}};
-        using fixture::Format;
-        const auto raw = make_disc_image(boot, key, key == "eu" ? 2 : 1);
-        for (auto format :
-             {Format::V4Raw, Format::V4Zlib, Format::V5Raw, Format::Cdzl, Format::Cdlz})
-            discs.emplace_back(std::to_string(static_cast<int>(format)) + ".chd",
-                               fixture::image(raw, format));
-        for (const auto &[name, bytes] : discs) {
-            fake_disk().clear();
-            fake_disk().put("/media/" + name, text_of(bytes));
-            make_stage();
-            std::string version;
-            CHECK(refusal([&] {
-                      version = installer::extract("/media/" + name, "/stage", {}, key).version;
-                  }).empty());
-            CHECK(version == key);
-            // An expanded disc is the plain ISO. A raw BIN is kept as it is.
-            const bool raw_bin = name.ends_with(".bin");
-            CHECK(disk_text("/stage/disc.bin") == (raw_bin ? text_of(bytes) : iso));
-            CHECK(disk_text("/stage/" + boot) == key);
-            CHECK(!fake_disk().has("/stage/PAK/asset-MISC.PAK"));
-            CHECK(disk_text("/stage/defs/disc.json").find("textures/zzz.qpm") != std::string::npos);
-            CHECK(disk_text("/stage/defs/disc.json").find("audio/music/1001.ogg") !=
-                  std::string::npos);
-            CHECK(disk_text("/stage/pack.json") == "{\"game\":\"dutyfree2000\",\"edition\":\"" +
-                                                       key + "\",\"sha256\":\"" +
-                                                       installer::versions[key == "us-2.0"   ? 0
-                                                                           : key == "us-1.1" ? 1
-                                                                                             : 2]
-                                                           .digest +
-                                                       "\"}\n");
-            CHECK(fake_disk().folders.count("/stage/textures"));
-        }
+void every_disc_format_extracts_an_edition(const std::string &key) {
+    const std::string boot = boot_of(key);
+    const auto iso = text_of(make_disc_image(boot, key, 0));
+    std::vector<std::pair<std::string, std::vector<uint8_t>>> discs{
+        {"game.iso", make_disc_image(boot, key, 0)},
+        {"mode1.bin", make_disc_image(boot, key, 1)},
+        {"mode2.bin", make_disc_image(boot, key, 2)}};
+    using fixture::Format;
+    const auto raw = make_disc_image(boot, key, key == "eu" ? 2 : 1);
+    for (auto format : {Format::V4Raw, Format::V4Zlib, Format::V5Raw, Format::Cdzl, Format::Cdlz})
+        discs.emplace_back(std::to_string(static_cast<int>(format)) + ".chd",
+                           fixture::image(raw, format));
+    for (const auto &[name, bytes] : discs) {
+        fake_disk().clear();
+        fake_disk().put("/media/" + name, text_of(bytes));
+        make_stage();
+        std::string version;
+        CHECK(refusal([&] {
+                  version = installer::extract("/media/" + name, "/stage", {}, key).version;
+              }).empty());
+        CHECK(version == key);
+        // An expanded disc is the plain ISO. A raw BIN is kept as it is.
+        const bool raw_bin = name.ends_with(".bin");
+        CHECK(disk_text("/stage/disc.bin") == (raw_bin ? text_of(bytes) : iso));
+        CHECK(disk_text("/stage/" + boot) == key);
+        CHECK(!fake_disk().has("/stage/PAK/asset-MISC.PAK"));
+        CHECK(disk_text("/stage/defs/disc.json").find("textures/zzz.qpm") != std::string::npos);
+        CHECK(disk_text("/stage/defs/disc.json").find("audio/music/1001.ogg") != std::string::npos);
+        CHECK(disk_text("/stage/pack.json") == "{\"game\":\"dutyfree2000\",\"edition\":\"" + key +
+                                                   "\",\"sha256\":\"" +
+                                                   installer::versions[key == "us-2.0"   ? 0
+                                                                       : key == "us-1.1" ? 1
+                                                                                         : 2]
+                                                       .digest +
+                                                   "\"}\n");
+        CHECK(fake_disk().folders.count("/stage/textures"));
     }
 }
 
@@ -477,17 +473,21 @@ bool shimmy_desktop_write_linux_desktop_entry(const char *file, const ShimmyGame
 }
 }
 
-int main() {
+int main(int argc, char **argv) {
     test_begin();
-    every_disc_format_extracts_every_edition();
-    extraction_reports_its_progress_and_checks_the_edition();
-    the_open_packs_of_the_disc_stay_as_open_files_alone();
-    bad_discs_are_refused_and_leave_nothing();
-    a_disk_without_room_is_refused_before_anything_is_written();
-    disc_selection_is_validated();
-    other_command_lines_open_the_window_or_the_uninstaller();
-    the_window_installs_the_program_and_keeps_the_saves_of_every_edition();
-    the_images_of_the_player_are_told_apart_from_the_files_of_the_setup();
-    the_uninstaller_is_told_to_keep_player_images();
+    CaseGroup cases(argc, argv);
+    // The long cases come first, so that each share gets one of them.
+    for (const char *key : {"us-2.0", "us-1.1", "eu"}) {
+        cases.run(key, [key] { every_disc_format_extracts_an_edition(key); });
+    }
+    cases.run("progress", extraction_reports_its_progress_and_checks_the_edition);
+    cases.run("open_packs", the_open_packs_of_the_disc_stay_as_open_files_alone);
+    cases.run("bad_discs", bad_discs_are_refused_and_leave_nothing);
+    cases.run("room", a_disk_without_room_is_refused_before_anything_is_written);
+    cases.run("selection", disc_selection_is_validated);
+    cases.run("command_line", other_command_lines_open_the_window_or_the_uninstaller);
+    cases.run("window", the_window_installs_the_program_and_keeps_the_saves_of_every_edition);
+    cases.run("images", the_images_of_the_player_are_told_apart_from_the_files_of_the_setup);
+    cases.run("uninstaller", the_uninstaller_is_told_to_keep_player_images);
     return test_finish();
 }

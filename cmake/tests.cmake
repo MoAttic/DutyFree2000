@@ -62,8 +62,8 @@ add_executable(open_files_test tests/open_files_test.cpp tests/fakes/fake_host.c
 dfs_house(open_files_test)
 target_compile_options(open_files_test PRIVATE -UNDEBUG)
 target_link_libraries(open_files_test PRIVATE df_level df_p4ck df_host)
-foreach(index RANGE 3)
-  add_test(NAME open_files_${index} COMMAND open_files_test ${index} 4)
+foreach(index RANGE 8)
+  add_test(NAME open_files_${index} COMMAND open_files_test ${index} 9)
 endforeach()
 # The records of the game as JSON, both ways, from made up files.
 add_executable(records_test tests/records_test.cpp)
@@ -122,7 +122,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_compile_definitions(native_setup_test PRIVATE
     DF_SHIMMY_BUNDLE DF_INSTALLER_VERSION="0.1.0-beta.2")
   target_link_libraries(native_setup_test PRIVATE df_chd_codecs df_level motech_pack ZLIB::ZLIB)
-  add_test(NAME native_setup COMMAND native_setup_test)
+  foreach(index RANGE 6)
+    add_test(NAME native_setup_${index} COMMAND native_setup_test ${index} 7)
+  endforeach()
 
   # The Windows install step, which takes the place of the Linux one, against a faked unpacker.
   add_executable(windows_setup_test tests/windows_setup_test.cpp tests/fakes/fake_host.cpp
@@ -643,7 +645,8 @@ foreach(test IN LISTS dfs_all_tests)
   if(NOT TARGET ${target} AND test MATCHES "^(.*)_([0-9]+|heavy|sizes|weave|frame|bob)$")
     set(target ${CMAKE_MATCH_1}_test)
   endif()
-  if(TARGET ${target} AND NOT test IN_LIST dfs_without_fake_diagnostics
+  string(REGEX REPLACE "_test$" "" name "${target}")
+  if(TARGET ${target} AND NOT name IN_LIST dfs_without_fake_diagnostics
      AND NOT target IN_LIST dfs_faked_targets)
     target_sources(${target} PRIVATE tests/fakes/fake_diagnostics.cpp)
     target_include_directories(${target} PRIVATE code)
