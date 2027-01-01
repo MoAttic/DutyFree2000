@@ -69,9 +69,6 @@ constexpr uint32_t kFontGridBytes = 0x1E4u;
 constexpr uint32_t kUnitsPerPair = 2;
 constexpr uint32_t kLayoutHeaderBytes = 16;
 
-constexpr uint8_t kFirstPrintable = 0x20;
-constexpr uint8_t kDeleteCode = 0x7f;
-
 constexpr size_t kWidgetBytes = 32;
 
 constexpr size_t kQpmOutputHeaderBytes = 16;
