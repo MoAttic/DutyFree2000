@@ -87,3 +87,12 @@ These need your own disc, so no test runs them. The unit tests use made up level
 - Each surface of a room faces into the room.
 - Torches and flares are not in a light scene. The game queues them anew every frame, so no level file holds them.
 - Lights of props that the level setup places are not in a light scene, and Map Maker levels get none.
+
+## Profiling
+
+A profile build times every function and zone as one call tree. A release holds none of it.
+
+- `cmake --preset profile && cmake --build --preset profile` builds it with the MoTech profiler.
+- `MOTECH_PROFILE_DIR=<folder> <program>` writes `calls.txt`, `spans.jsonl`, `metrics.txt` and `trace.json` into `<folder>/run-<process>-1`.
+- On Android `adb shell setprop debug.motech.profile <folder of the app>` starts a run and `off` ends it. End the run before the app leaves the screen, or the totals are lost.
+- `ci/ci.sh budget` fails when a frame sends more to the driver than its budget.

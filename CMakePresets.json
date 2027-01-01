@@ -99,6 +99,14 @@
       }
     },
     {
+      "name": "profile",
+      "inherits": "llvm",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "MOTECH_PROFILE": "ON"
+      }
+    },
+    {
       "name": "tidy",
       "inherits": "llvm",
       "cacheVariables": {
@@ -130,6 +138,10 @@
     {
       "name": "tsan",
       "configurePreset": "tsan"
+    },
+    {
+      "name": "profile",
+      "configurePreset": "profile"
     },
     {
       "name": "tidy",

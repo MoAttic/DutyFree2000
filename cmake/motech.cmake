@@ -3,29 +3,14 @@
 # the tests, so a cross build and a build without tests leave it out.
 include(${CMAKE_CURRENT_LIST_DIR}/motech_source.cmake)
 
-# The profiler. A profile build marks its zones, times its functions with XRay and audits its heap. A
-# release never carries any of it, and MoTech refuses the option there.
+# The profiler. A profile build times every function and zone as one call tree and audits the heap.
+# MOTECH_PROFILE_DIR, or debug.motech.profile on Android, turns a run on. Without the option no
+# compile or link option and no symbol of it reaches the build, and MoTech refuses it on a release.
 option(MOTECH_PROFILE "Build with the MoTech profiler, for debug and profile builds" OFF)
-set(DF_PROFILE_THRESHOLD 100 CACHE STRING "The instructions from which a function is timed")
-if(MOTECH_PROFILE)
-  if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    message(FATAL_ERROR "MOTECH_PROFILE needs Clang on Linux")
-  endif()
-  find_program(DF_LLVM_XRAY NAMES llvm-xray-23 llvm-xray REQUIRED)
-  add_compile_options(-fxray-instrument "-fxray-instruction-threshold=${DF_PROFILE_THRESHOLD}"
-    "-fxray-attr-list=${CMAKE_CURRENT_LIST_DIR}/profile_never.txt")
-  # The audit sees only what this program links, so the C++ library comes in too.
+if(MOTECH_PROFILE AND NOT ANDROID)
+  # The heap audit sees only what this program links, so the C++ library comes in too.
   add_link_options(-static-libstdc++ -static-libgcc)
 endif()
-
-# Writes the map that names the timed functions of a program beside it. Nothing without a profiler.
-function(dfs_profile_map target)
-  if(MOTECH_PROFILE)
-    add_custom_command(TARGET ${target} POST_BUILD
-      COMMAND "${DF_LLVM_XRAY}" extract --symbolize "$<TARGET_FILE:${target}>" -o "$<TARGET_FILE:${target}>.map"
-      VERBATIM)
-  endif()
-endfunction()
 
 # MoTech reads these as plain variables, so nothing leaks into the cache. Every runtime module
 # keeps its default, which is on. The guard CTest entry comes from motech_enable_guardrails below.

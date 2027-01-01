@@ -24,6 +24,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <utility>
+extern "C" {
+#include <motech/profiler.h>
+#if MOTECH_PROFILE
+#include <motech_profiler.h>
+#endif
+}
 
 using namespace kern;
 
@@ -328,7 +334,9 @@ bool drain_pending_dmac() {
     audio_shutdown();
     bool closed = true;
 #if MOTECH_PROFILE
-    closed = dfs::sys::close_profile();
+    // The exit below runs no exit handler, so a profile run of the switch ends here.
+    const int profiled = motech_profiler_stop();
+    closed = profiled == MOTECH_OK || profiled == MOTECH_ERR_NOT_FOUND;
 #endif
     const bool flushed = std::fflush(nullptr) == 0;
     std::_Exit(closed && flushed ? 0 : 1);
@@ -368,6 +376,8 @@ uint64_t start_tick(bool shown) {
     MOTECH_PROFILE_BEGIN(sound_zone, "Field Sound", MOTECH_PROFILE_TAG_AUDIO, MOTECH_PROFILE_CPU);
     audio_tick(!g_silent);
     MOTECH_PROFILE_END(sound_zone);
+    // One field of the guest is one frame of the profile and of a frame budget.
+    MOTECH_PROFILE_FRAME_END();
     return audio_start;
 }
 

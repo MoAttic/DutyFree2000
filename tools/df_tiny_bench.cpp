@@ -6,6 +6,9 @@
 #include <span>
 #include <stdexcept>
 #include <vector>
+extern "C" {
+#include <motech/profiler.h>
+}
 
 namespace df {
 namespace {
@@ -348,6 +351,7 @@ TinyBenchRun run_tiny_bench(const TinyBench &bench, const TinyClocks &clocks) {
         (void)dfs::sys::gpu_service(device.api());
         device.show(display, bench.output, placement, nullptr);
         measured.frame(clocks.now_ns(), clocks.cpu_ns(), dfs::sys::gpu_time(device.api()));
+        MOTECH_PROFILE_FRAME_END();
     }
     if (const auto result = measured.result(dfs::sys::process_peak_ram_bytes())) {
         run.result = *result;

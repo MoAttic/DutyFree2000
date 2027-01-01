@@ -427,14 +427,15 @@ dfs_house(profiler_test)
 target_compile_options(profiler_test PRIVATE -UNDEBUG)
 target_link_libraries(profiler_test PRIVATE dfs_sys)
 add_test(NAME profiler COMMAND profiler_test)
-# The profile session builds with the profiler seam in, against a faked profiler.
-add_executable(profile_session_test tests/profile_session_test.cpp code/sys/sys_telemetry.cpp
-  tests/fakes/fake_disk.cpp)
-dfs_house(profile_session_test)
-target_compile_options(profile_session_test PRIVATE -UNDEBUG -UMOTECH_PROFILE -DMOTECH_PROFILE=1)
-target_include_directories(profile_session_test PRIVATE "${DF_MOTECH_TREE}/plugins/profiler/include")
-target_link_libraries(profile_session_test PRIVATE dfs_sys)
-add_test(NAME profile_session COMMAND profile_session_test)
+# What a frame of play sends to the driver, held to a budget. Only a profile build counts it.
+if(MOTECH_PROFILE)
+  add_executable(render_budget_test tests/render_budget_test.cpp)
+  dfs_house(render_budget_test)
+  target_compile_options(render_budget_test PRIVATE -UNDEBUG)
+  target_include_directories(render_budget_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(render_budget_test PRIVATE df_tiny motech_frame_budget)
+  add_test(NAME render_budget COMMAND render_budget_test)
+endif()
 # A raster test with many cases runs as several unit tests, each taking an index and a count and
 # running its share of the cases inside the budget.
 set(dfs_case_groups world_mesh=3)

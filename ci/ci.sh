@@ -5,10 +5,11 @@
 #   ci/ci.sh guard      the above, then the MoTech guard test on the headless preset
 #   ci/ci.sh changed    the first, then clang-tidy on the files that differ from main, on the tidy preset
 #   ci/ci.sh duration   the first, then every unit test of a release build alone within 100 ms of CPU time
-#   ci/ci.sh send       the first, then the guard, the CPU time gate and one thread against many from one release tree
+#   ci/ci.sh budget     the first, then the render counter budgets of a frame, on the profile preset
+#   ci/ci.sh send       the first, then the guard, the CPU time gate, one thread against many and the render budgets
 #   ci/ci.sh threads    the first, then the frame times of 1 to all cores from a release build
 #   ci/ci.sh <preset>   the first, then configure, build and ctest for a CMake preset
-# Presets: default, headless, release, sanitize, tsan, tidy.
+# Presets: default, headless, release, sanitize, tsan, profile, tidy.
 # Each build runs the tests only it can fail. default (GCC) and sanitize (Clang) run them all. headless runs
 # the tests whose program changes without the windowing packages. tidy is the Clang build that sanitize
 # already tests, so it runs none. tsan builds and runs only the tests that start threads, on the thread
@@ -191,11 +192,18 @@ run_duration() {
 # The guard reads the sources and its tracked config, not the preset, so it runs from the release tree and no
 # second tree is configured. It still runs first, so what it refuses ends before the long build. The parity test
 # needs more processor time than a unit test may use, so it runs here by name.
+run_budget() {
+    configure_preset profile -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON
+    cmake --build --preset profile --parallel "$(jobs)" --target render_budget_test
+    ctest --test-dir "$ROOT/.scratch/profile" --output-on-failure --no-tests=error -R '^render_budget$'
+}
+
 run_send() {
     configure_timed
     guard_in release
     time_units
     ctest --test-dir "$ROOT/.scratch/release" --output-on-failure --no-tests=error -R '^thread_parity$'
+    run_budget
 }
 
 # clang-tidy on the C and C++ files that differ from the merge base with main. A file may include the
@@ -216,7 +224,7 @@ run_changed() {
 
 main() {
     if [ "$#" -gt 1 ]; then
-        echo "usage: ci/ci.sh [guard|changed|duration|send|threads|preset]" >&2
+        echo "usage: ci/ci.sh [guard|changed|duration|budget|send|threads|preset]" >&2
         return 2
     fi
     setup_ccache
@@ -227,6 +235,8 @@ main() {
         run_changed
     elif [ "$#" -eq 1 ] && [ "$1" = "duration" ]; then
         run_duration
+    elif [ "$#" -eq 1 ] && [ "$1" = "budget" ]; then
+        run_budget
     elif [ "$#" -eq 1 ] && [ "$1" = "send" ]; then
         run_send
     elif [ "$#" -eq 1 ] && [ "$1" = "threads" ]; then

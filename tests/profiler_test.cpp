@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// A build without the profiler holds nothing of it. The session of a build with it is in
-// profile_session_test.
-#include "sys/sys_telemetry.h"
+// A build without the profiler holds nothing of it.
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+extern "C" {
+#include <motech/profiler.h>
+}
 
 #if !MOTECH_PROFILE
 #define TEXT_OF(...) #__VA_ARGS__
