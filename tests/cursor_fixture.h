@@ -50,6 +50,8 @@ inline Bytes model_file(const std::vector<std::vector<std::array<float, 3>>> &st
     const uint32_t chunk = append(
         out, std::vector<uint32_t>{0, 0, static_cast<uint32_t>(strips.size()), 0,
                                    static_cast<uint32_t>(tints.size()), 0, 0, 0, 0, 0, 0, ~0u});
+    // The list of the textures names one and ends with a negative number.
+    set_word(out, 0, append(out, std::vector<uint32_t>{70, 0, 0, 0, ~0u, 0, 0, 0}));
     const auto parts = static_cast<uint32_t>(out.size());
     out.resize(out.size() + size_t{kPart} * kParts + 4);
     const uint32_t header = parts + kPart * kParts;
