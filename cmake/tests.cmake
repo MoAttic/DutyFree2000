@@ -476,7 +476,7 @@ add_test(NAME match COMMAND match_test)
 # The GPU path: the queue in front of the device, the size and rate matrix, the pictures of GS draws
 # on the software device, the bridge and the emitter, the report numbers of the GPU cost and the GL
 # device against a faked backend.
-foreach(name IN ITEMS backdrop gpu_queue gpu_sizes_rates gs_picture display_extremes gpu_cost gpu_gl rooms)
+foreach(name IN ITEMS backdrop gpu_queue gpu_sizes_rates gs_picture display_extremes display_filters gpu_cost gpu_gl rooms)
   add_executable(${name}_test tests/${name}_test.cpp)
   dfs_house(${name}_test)
   target_compile_options(${name}_test PRIVATE -UNDEBUG)
@@ -490,6 +490,8 @@ foreach(name IN ITEMS backdrop gpu_queue gpu_sizes_rates gs_picture display_extr
     add_test(NAME ${name} COMMAND ${name}_test)
   endif()
 endforeach()
+# It reads the row rule of the CRT filter to judge the pixels.
+target_link_libraries(display_filters_test PRIVATE motech_crt)
 # The saved Lighting of a headless run. Its options open once in a process, so each choice is a test.
 # Its test names are no target name, so the fake diagnostics are linked here.
 add_executable(headless_lighting_test tests/headless_lighting_test.cpp tests/fakes/fake_disk.cpp

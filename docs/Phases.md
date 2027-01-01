@@ -73,6 +73,8 @@ close in order. Stable first light needs all five and the frame time floors.
 - Viewport, built: the frame fit, the menu, the HUD safe area and all text run on MoTech modules at any output size.
   Past 4:3 the guest's 2D draws keep their shape in a centred box, or at the edges with HUD layout Corners.
   `gs_gpu_bridge_test`.
+- Display filters, built: `sys_display_filters` sends each show through the CRT filter and then the OLED care filter
+  of MoTech. Each has its own row on the HUD page, and both start Off. `display_filters_test`.
 - Floors, built: `code/sys/sys_floors.h` holds startup and steady ceilings for worst frame, p99, hitches and
   underruns per scenario, enforced by `frame_timing_test`. Ceilings only move down.
 

@@ -70,8 +70,8 @@ struct TsOptions : InputOptions {
     int cursor{};
     /** A MoTechLightBackend value, and whether characters cast real shadows. */
     int lighting_mode{}, shadows{};
-    /** A MoTechOledCareMode value. */
-    int oled_care{};
+    /** A MoTechCrtMode value and a MoTechOledCareMode value. Each filter has its own switch. */
+    int crt{}, oled_care{};
     /** The percent of each dimension the HUD keeps clear on every side. */
     int hud_safe_zone{};
     /** Whether kills turn into ragdolls, and the seconds a corpse lies: kCorpseNeverFades keeps

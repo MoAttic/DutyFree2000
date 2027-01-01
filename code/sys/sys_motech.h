@@ -13,6 +13,7 @@ extern "C" {
 #include <motech/audio_options.h>
 #include <motech/config.h>
 #include <motech/console.h>
+#include <motech/crt.h>
 #include <motech/cvar.h>
 #include <motech/engine.h>
 #include <motech/font.h>

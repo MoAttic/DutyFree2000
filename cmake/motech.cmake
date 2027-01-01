@@ -49,7 +49,7 @@ foreach(library IN ITEMS JOLTPHYSICS=DF_JOLT_DIR OZZ=DF_OZZ_DIR)
 endforeach()
 # Jolt builds through a precompiled header, which ccache cannot cache.
 set(CMAKE_DISABLE_PRECOMPILE_HEADERS ON)
-foreach(plugin IN ITEMS jolt netudp oled_care ozz)
+foreach(plugin IN ITEMS crt jolt netudp oled_care ozz)
   add_subdirectory("${DF_MOTECH_TREE}/plugins/${plugin}" "${CMAKE_BINARY_DIR}/motech-${plugin}" EXCLUDE_FROM_ALL)
 endforeach()
 unset(CMAKE_DISABLE_PRECOMPILE_HEADERS)

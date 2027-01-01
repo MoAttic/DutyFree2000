@@ -265,9 +265,9 @@ void acceptance() {
 void fancy_availability() {
     const TsOptions base;
     for (bool native : {false, true}) {
-        for (auto member :
-             {&TsOptions::hud_safe_zone, &TsOptions::oled_care, &TsOptions::ragdoll,
-              &TsOptions::corpse_fade, &TsOptions::lighting_mode, &TsOptions::shadows}) {
+        for (auto member : {&TsOptions::hud_safe_zone, &TsOptions::crt, &TsOptions::oled_care,
+                            &TsOptions::ragdoll, &TsOptions::corpse_fade, &TsOptions::lighting_mode,
+                            &TsOptions::shadows}) {
             TsOptions next = base;
             next.*member = base.*member == 0 ? 1 : 0;
             CHECK(renderer::unavailable_option(next, base, 1, native).empty());

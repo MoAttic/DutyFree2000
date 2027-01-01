@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sys_backdrop.h"
 #include "sys_benchmark.h"
+#include "sys_display_filters.h"
 #include "sys_gpu.h"
-#include "sys_oled_care.h"
 #include "sys_presenter.h"
 #include "sys_report.h"
 #include "sys_threads.h"
@@ -508,7 +508,7 @@ void show_call(const MoTechGpuApi &device, const ShowCall &call) {
         show.overlay = runs.data();
         show.overlay_count = runs.size();
     }
-    require(device, show_with_care(device, show, placement.oled_care), "show a display");
+    require(device, show_filtered(device, show, placement), "show a display");
     count_show(queue(), show);
 }
 } // namespace

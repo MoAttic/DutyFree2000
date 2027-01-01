@@ -114,7 +114,8 @@ bool works_everywhere(int TsOptions::*member) {
                       member == &TsOptions::frame_limit;
     const bool picture = member == &TsOptions::brightness || member == &TsOptions::render_scale;
     const bool overlay = member == &TsOptions::diag_developer || member == &TsOptions::hud;
-    const bool screen = member == &TsOptions::hud_safe_zone || member == &TsOptions::oled_care;
+    const bool filters = member == &TsOptions::crt || member == &TsOptions::oled_care;
+    const bool screen = member == &TsOptions::hud_safe_zone || filters;
     const bool bodies = member == &TsOptions::ragdoll || member == &TsOptions::corpse_fade;
     const bool lit = member == &TsOptions::lighting_mode || member == &TsOptions::shadows;
     const bool drawn = view || picture || lit;
@@ -172,7 +173,7 @@ Layout layout(sys::Size, sys::Size output, const TsOptions &options) {
 /** Reduces the options to what the GPU needs to put a frame on screen. */
 sys::Presentation presentation(const TsOptions &options) {
     return {options.widescreen != 0, options.filter == kFilterLinear, brightness_byte(options),
-            static_cast<uint32_t>(options.oled_care)};
+            static_cast<uint32_t>(options.crt), static_cast<uint32_t>(options.oled_care)};
 }
 
 /** The overlay covers the placed picture pixel for pixel. */

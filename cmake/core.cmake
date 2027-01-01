@@ -21,14 +21,14 @@ add_library(dfs_report STATIC code/sys/sys_report.c)
 target_include_directories(dfs_report PUBLIC code)
 add_library(dfs_sys STATIC code/sys/sys_asset.cpp code/sys/sys_audio.cpp code/sys/sys_input.cpp code/sys/sys_core.cpp code/sys/sys_diagnostics.cpp code/sys/sys_disk.cpp code/sys/sys_file.cpp code/sys/sys_frame.cpp code/sys/sys_telemetry.cpp code/sys/sys_threads.cpp code/sys/sys_time.cpp code/sys/sys_viewport.cpp
   code/sys/sys_motech.cpp code/sys/sys_state.cpp code/sys/sys_watch.cpp
-  code/sys/sys_gpu_queue.cpp code/sys/sys_headless.cpp code/sys/sys_oled_care.cpp
+  code/sys/sys_display_filters.cpp code/sys/sys_gpu_queue.cpp code/sys/sys_headless.cpp
   code/sys/sys_backdrop.cpp code/sys/sys_menu_art.cpp code/sys/sys_software.cpp code/sys/sys_workers.cpp code/sys/sys_benchmark.cpp)
 target_include_directories(dfs_sys PUBLIC code)
 # The backdrop makes its smoke texel by texel, so a debug build optimizes it too.
 if(NOT MSVC AND NOT MOTECH_SANITIZE_FLAGS)
   set_source_files_properties(code/sys/sys_backdrop.cpp PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
 endif()
-target_link_libraries(dfs_sys PUBLIC dfs_report Threads::Threads motech_audio motech_core motech_frame_limit motech_gpu motech_interp motech_prompt motech_viewport PRIVATE motech_oled_care shimmy_runtime)
+target_link_libraries(dfs_sys PUBLIC dfs_report Threads::Threads motech_audio motech_core motech_frame_limit motech_gpu motech_interp motech_prompt motech_viewport PRIVATE motech_crt motech_oled_care shimmy_runtime)
 if(MOTECH_PROFILE)
   target_link_libraries(dfs_sys PRIVATE motech_profiler)
 endif()

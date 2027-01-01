@@ -646,7 +646,8 @@ static void fancy_settings(const fs::path &directory) {
     const TsOptions defaults;
     assert(defaults.sync == MOTECH_SYNC_OFF && defaults.frame_limit == kFrameLimitUnlimited);
     assert(defaults.lighting_mode == MOTECH_LIGHT_BACKEND_AUTHENTIC && defaults.shadows == 0);
-    assert(defaults.oled_care == MOTECH_OLED_CARE_OFF && defaults.hud_safe_zone == 0);
+    assert(defaults.crt == MOTECH_CRT_OFF && defaults.oled_care == MOTECH_OLED_CARE_OFF);
+    assert(defaults.hud_safe_zone == 0);
     assert(defaults.ragdoll == 1 && defaults.corpse_fade == 600);
     bool refuse = false;
     int restored = 0;
@@ -666,6 +667,9 @@ static void fancy_settings(const fs::path &directory) {
             assert(store.request(chosen).empty() && store.effective().sync == sync);
         }
         chosen.sync = MOTECH_SYNC_VRR;
+        chosen.crt = MOTECH_CRT_ON;
+        assert(store.request(chosen).empty());
+        assert(store.effective().oled_care == MOTECH_OLED_CARE_OFF);
         chosen.oled_care = MOTECH_OLED_CARE_STRONG;
         chosen.hud_safe_zone = 15;
         chosen.ragdoll = 0;
@@ -673,17 +677,18 @@ static void fancy_settings(const fs::path &directory) {
         assert(store.request(chosen).empty());
         // A console command takes any number of seconds, and no value outside the range.
         assert(engine->exec("seta g_corpsefade 45") && store.effective().corpse_fade == 45);
-        for (const char *bad :
-             {"seta g_corpsefade -2", "seta g_corpsefade 86401", "seta hud_safe_zone 16",
-              "seta oled_care 3", "seta lighting_mode 3", "seta shadows 2", "seta g_ragdoll 2"}) {
+        for (const char *bad : {"seta g_corpsefade -2", "seta g_corpsefade 86401",
+                                "seta hud_safe_zone 16", "seta crt 2", "seta oled_care 3",
+                                "seta lighting_mode 3", "seta shadows 2", "seta g_ragdoll 2"}) {
             assert(!engine->exec(bad));
         }
         chosen = store.effective();
         const auto saved = saved_text(file);
         refuse = true;
         const std::vector<int TsOptions::*> members = {
-            &TsOptions::lighting_mode, &TsOptions::shadows, &TsOptions::oled_care,
-            &TsOptions::hud_safe_zone, &TsOptions::ragdoll, &TsOptions::corpse_fade};
+            &TsOptions::lighting_mode, &TsOptions::shadows,       &TsOptions::crt,
+            &TsOptions::oled_care,     &TsOptions::hud_safe_zone, &TsOptions::ragdoll,
+            &TsOptions::corpse_fade};
         for (const auto member : members) {
             auto next = chosen;
             next.*member = member == &TsOptions::corpse_fade ? 0 : (chosen.*member == 0 ? 1 : 0);
