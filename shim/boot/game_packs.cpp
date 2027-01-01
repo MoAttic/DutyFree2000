@@ -353,10 +353,14 @@ int read_again(void *self, const char *, const MoTechPackResult *lost) {
     dfs::intake::Result result;
     if (store.game.version) {
         const Installed &game = store.game;
-        const auto sound = [&game](const fs::path &path) {
+        // Without a list of this release the open files are of an older one, so each is written
+        // over.
+        const bool listed = !disc_list(game.folder).is_discarded();
+        const auto sound = [&game, listed](const fs::path &path) {
             const auto at = game.files.find(pack_path(path.generic_string()));
-            return at == game.files.end() ||
-                   look_at(game.folder, *game.version, at->second) == MOTECH_OK;
+            return at == game.files.end()
+                       ? listed
+                       : look_at(game.folder, *game.version, at->second) == MOTECH_OK;
         };
         result = dfs::intake::repair(store.home.request, store.found, game.folder, sound,
                                      {kGameTitle, *lost, true});

@@ -230,6 +230,19 @@ void a_broken_file_is_written_over_from_the_remembered_disc() {
     CHECK(fake_disk().text("/media/far.iso") == "disc");
 }
 
+void the_open_files_of_an_older_release_are_written_over() {
+    fake::reset();
+    fake::put_edition(kEdition, "SLES_500.78");
+    fake_disk().put(kEdition / "defs/disc.json", R"({"MISC.PAK": []})");
+    fake_disk().put(kLost, "older form");
+    fake_disk().put(kEdition / "textures/added.png", "added");
+    fake_disk().put(kOwnDisc, "disc");
+    CHECK(launch(options()) == 41);
+    CHECK(fake_disk().text(kLost) == "png");
+    CHECK(fake_disk().text(kEdition / "textures/added.png") == "added");
+    CHECK(fake_disk().text(kOwnDisc) == "disc");
+}
+
 void a_lost_file_with_no_disc_exits_and_touches_nothing() {
     fake::reset();
     fake::put_edition(kEdition, "SLES_500.78");
@@ -296,6 +309,7 @@ int main() {
     an_installed_edition_boots_with_no_disc_and_no_prompt();
     a_lost_file_is_read_again_and_the_changes_of_the_player_stay();
     a_broken_file_is_written_over_from_the_remembered_disc();
+    the_open_files_of_an_older_release_are_written_over();
     a_lost_file_with_no_disc_exits_and_touches_nothing();
     a_game_that_is_gone_exits_where_a_first_start_asks();
     a_broken_mod_is_named_and_the_game_goes_on_without_it();
