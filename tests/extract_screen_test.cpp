@@ -266,7 +266,8 @@ bool shows_check(const Canvas &canvas, const MoTechExtractLine &line, float text
 }
 
 void a_finished_row_ends_with_a_check_mark_in_both_fonts() {
-    MoTechExtractScreen screen = screen_at_the_fonts();
+    MoTechExtractScreen screen{};
+    CHECK(motech_extract_screen_init(&screen, 2, {count_whoosh, nullptr}) == MOTECH_OK);
     CHECK(motech_extract_screen_add_rom(&screen, "TimeSplitters (USA)") == MOTECH_OK);
     // The next ROM finishes the row above it, here still before the font swap.
     CHECK(motech_extract_screen_add_rom(&screen, "TimeSplitters 2 (USA)") == MOTECH_OK);
@@ -283,10 +284,13 @@ void a_finished_row_ends_with_a_check_mark_in_both_fonts() {
     CHECK(motech_extract_screen_advance(&screen, MOTECH_EXTRACT_PAUSE_SECONDS) == MOTECH_OK);
     frame = frame_of(screen);
     const MoTechExtractLine &swapped = line_of(frame, "Extracting TimeSplitters (USA)");
-    // A font with no ink leaves the check mark, which comes from the built in atlas. Each of its
-    // letters is 4 texels wide and its capitals 8 high, drawn at 0.7 of the size of the line.
+    // A font with no ink leaves the check mark, which comes from the built in atlas. Without a
+    // bearing each letter advances 4 texels. Its capitals are 8 high, drawn at 0.7 of the size.
     GameFont blank = block_font();
     blank.sheet.texels.assign(blank.sheet.texels.size(), 0);
+    for (auto &letter : blank.letters.letters) {
+        letter.bearing = 0;
+    }
     const float across = 0.7f * swapped.size / (8.0f * dfs::sys::kMenuLine);
     const auto texels = static_cast<float>(std::strlen(swapped.text) * 4);
     CHECK(shows_check(drawn(screen, &blank), swapped, texels * across));
