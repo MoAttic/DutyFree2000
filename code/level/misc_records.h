@@ -4,7 +4,8 @@
 // of the memory card.
 //
 // Every number of a file is in its JSON, so an unchanged one gives the bytes of the disc again. The
-// counts are no members, since the lists say them. Every call throws std::runtime_error for bytes
+// counts are no members, since the lists say them. A pad file that counts more links than it holds
+// also has links_past_end, the number of those that lie behind its end. Every call throws std::runtime_error for bytes
 // that are no such file and for an edit that the game cannot take.
 #pragma once
 #include <cstdint>

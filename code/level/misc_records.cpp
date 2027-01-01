@@ -17,6 +17,8 @@ constexpr const char *kPads = "pads", *kLinks = "links", *kProps = "props", *kFr
 constexpr const char *kRevision = "revision", *kMatch = "match", *kName = "name",
                      *kDescription = "description", *kModes = "modes", *kEnd = "end",
                      *kFlags = "flags", *kSpare = "spare";
+/** The links that a pad file counts behind its last byte. Only a file that has some names them. */
+constexpr const char *kPastEnd = "links_past_end";
 /** The numbers of a place, the team numbers and bot skills of a match, its teams, and the bytes
  * that fill up its settings. */
 constexpr size_t kAxes = 3, kTeamSlots = 33, kSkillSlots = 15, kTeams = 5, kFillBytes = 3;
@@ -100,6 +102,20 @@ const Record &short_list(const Record &file, const char *name, size_t most) {
     return list;
 }
 
+/** The links that the count of a pad file says beyond those of its list. */
+uint32_t links_past_end(const Record &file, size_t held) {
+    if (!file.contains(kPastEnd)) {
+        return 0;
+    }
+    const Record &past = file.at(kPastEnd);
+    const bool whole = past.is_number_unsigned();
+    const uint64_t count = whole ? past.get<uint64_t>() : 0;
+    if (count == 0 || count > kMostLinks - held) {
+        throw std::runtime_error("The number " + past.dump() + " does not fit " + kPastEnd);
+    }
+    return static_cast<uint32_t>(count);
+}
+
 /** Appends the count of a list. */
 void put_count(std::vector<uint8_t> &out, const Record &list) {
     append(out, static_cast<uint32_t>(list.size()));
@@ -150,7 +166,14 @@ std::vector<uint8_t> open_pads(std::span<const uint8_t> disc) {
     file[kRevision] = take_number(disc);
     const uint32_t pads = take_number(disc), links = take_number(disc);
     file[kPads] = take_records(disc, pads, kPad);
-    file[kLinks] = take_records(disc, links, kLink);
+    // A file of the disc can count more links than it holds and end behind a whole one. The game
+    // takes the count as it stands, so the open file keeps it.
+    const size_t size = record_bytes(kLink), whole = disc.size() / size;
+    const bool past = links > whole && links <= kMostLinks && disc.size() % size == 0;
+    file[kLinks] = take_records(disc, past ? whole : links, kLink);
+    if (past) {
+        file[kPastEnd] = links - whole;
+    }
     keep_rest(file, disc);
     return text_of(file);
 }
@@ -163,7 +186,7 @@ std::vector<uint8_t> close_pads(std::span<const uint8_t> open) {
     std::vector<uint8_t> out;
     put_word(out, file, kRevision);
     put_count(out, pads);
-    put_count(out, links);
+    append(out, static_cast<uint32_t>(links.size()) + links_past_end(file, links.size()));
     put_records(out, pads, kPad);
     put_records(out, links, kLink);
     put_rest(out, file);

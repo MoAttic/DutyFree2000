@@ -86,6 +86,27 @@ void a_cut_file_is_refused_or_comes_back_whole() {
     }
 }
 
+/** A pad file that counts one link more than it holds and ends behind the last whole one. */
+void a_count_of_links_past_the_end_stays() {
+    Bytes file = dfs::test::pad_file();
+    file[8] = 2;
+    const Bytes text = df::level::open_pads(file);
+    Json open = parsed(text);
+    assert(open.at("links").size() == 1 && open.at("links_past_end") == 1);
+    assert(!open.contains("rest") && df::level::close_pads(text) == file);
+    assert(!parsed(df::level::open_pads(dfs::test::pad_file())).contains("links_past_end"));
+    // The count follows the list of an edit.
+    open.at("links").clear();
+    assert(closed(df::level::close_pads, open)[8] == 1);
+    for (const Json &value : {Json(0), Json(-1), Json(1.5), Json("1"), Json(4401)}) {
+        open["links_past_end"] = value;
+        assert(refused([&] { (void)closed(df::level::close_pads, open); }));
+    }
+    // A link that is cut in its middle is no such file.
+    file.pop_back();
+    assert(refused([&] { (void)df::level::open_pads(file); }));
+}
+
 void every_float_keeps_its_bits() {
     using Limits = std::numeric_limits<float>;
     for (const float value : {0.1f, -0.0f, 16777216.0f, 3.4e38f, -Limits::max(), Limits::min(),
@@ -182,6 +203,7 @@ void other_files_are_no_maps_and_no_icons() {
 int main() {
     every_file_comes_back_whole();
     a_cut_file_is_refused_or_comes_back_whole();
+    a_count_of_links_past_the_end_stays();
     every_float_keeps_its_bits();
     an_edit_reaches_the_file_of_the_game();
     an_edit_that_does_not_fit_is_refused();
