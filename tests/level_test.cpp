@@ -975,24 +975,30 @@ void the_cursors_of_the_packs_are_written() {
 
 } // namespace
 
-int main() {
-    the_clouds_are_read_from_their_pack();
-    the_menu_letters_are_read_from_the_disc();
-    cursor_pictures_are_decoded();
-    surfaces_and_uv2_are_fixed();
-    uv1_comes_from_the_disc();
-    alpha_comes_from_the_disc();
-    an_environment_mapped_chunk_takes_no_texture();
-    uv1_past_the_host_range_reads_as_zero();
-    textures_decode_to_rgba();
-    surfaces_split_where_they_must();
-    a_light_scene_round_trips();
-    light_comes_from_the_vertex_colors();
-    a_sun_comes_from_the_vertex_colors();
-    a_painted_light_file_round_trips();
-    live_rooms_stay_out_of_the_bake();
-    a_level_keeps_three_hundred_lights();
-    corrupt_records_are_refused();
-    the_levels_of_the_open_files_are_written();
-    the_cursors_of_the_packs_are_written();
+/** Runs the cases from an index on, each a count after the last, so that they share the work. */
+int main(int argc, char **argv) {
+    assert(argc == 3);
+    const std::array cases{the_clouds_are_read_from_their_pack,
+                           the_menu_letters_are_read_from_the_disc,
+                           cursor_pictures_are_decoded,
+                           surfaces_and_uv2_are_fixed,
+                           uv1_comes_from_the_disc,
+                           alpha_comes_from_the_disc,
+                           an_environment_mapped_chunk_takes_no_texture,
+                           uv1_past_the_host_range_reads_as_zero,
+                           textures_decode_to_rgba,
+                           surfaces_split_where_they_must,
+                           a_light_scene_round_trips,
+                           light_comes_from_the_vertex_colors,
+                           a_sun_comes_from_the_vertex_colors,
+                           a_painted_light_file_round_trips,
+                           live_rooms_stay_out_of_the_bake,
+                           a_level_keeps_three_hundred_lights,
+                           corrupt_records_are_refused,
+                           the_levels_of_the_open_files_are_written,
+                           the_cursors_of_the_packs_are_written};
+    const size_t count = std::stoul(argv[2]);
+    for (size_t i = std::stoul(argv[1]); i < cases.size(); i += count) {
+        cases[i]();
+    }
 }
