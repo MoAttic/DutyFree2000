@@ -80,8 +80,8 @@ bool lists_open_packs(const nlohmann::json &packs) {
 nlohmann::json disc_list(const fs::path &folder) {
     const auto list =
         nlohmann::json::parse(read_text(folder / df::level::kDiscListFile), nullptr, false);
-    const bool current = list.is_object() && list.contains(kSchemaKey) &&
-                         list[kSchemaKey] == DF_PACK_SCHEMA_VERSION && list.contains(kPacksKey);
+    const bool keyed = list.is_object() && list.contains(kSchemaKey) && list.contains(kPacksKey);
+    const bool current = keyed && list[kSchemaKey] == DF_PACK_SCHEMA_VERSION;
     nlohmann::json none(nlohmann::json::value_t::discarded);
     if (!current) {
         return none;
