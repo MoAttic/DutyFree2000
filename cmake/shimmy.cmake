@@ -27,7 +27,7 @@ if(NOT DF_SHIMMY_DIR)
   include(FetchContent)
   set(shimmy_repo https://github.com/MoAttic/Shimmy.git)
   FetchContent_Declare(shimmy GIT_REPOSITORY "${shimmy_repo}"
-    GIT_TAG 15ccdfde91caafcc7da9aabfc89654f14dc2c89c)
+    GIT_TAG 3b98054b37dc7d99173457fdcf1bb8214830d2f1)
   if(POLICY CMP0169)
     cmake_policy(SET CMP0169 OLD)
   endif()
