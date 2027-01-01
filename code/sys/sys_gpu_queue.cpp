@@ -618,7 +618,8 @@ bool gpu_same_pipeline(const MoTechGpuPipeline &a, const MoTechGpuPipeline &b) {
     const bool same_light = !a.lightmapped || gpu_same_sampler(a.lightmap, b.lightmap);
     const bool light = a.lightmapped == b.lightmapped && same_light;
     const bool texture = a.textured == b.textured && same_texels && light;
-    const bool state = a.space == b.space && a.one == b.one && fog && a.placement == b.placement;
+    const bool place = a.space == b.space && a.placement == b.placement;
+    const bool state = place && a.one == b.one && fog;
     const bool tested = state && texture && same_tests(a, b);
     return tested && same_blend(a.blend, b.blend);
 }

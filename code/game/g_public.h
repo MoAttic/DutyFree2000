@@ -91,7 +91,7 @@ struct GameRoomLight {
     float scale[kGameColourChannels] = {1, 1, 1};
     /** What the guest itself multiplies the painted colours of the room by, above the least light
      *  that it leaves them: red, green, blue and alpha. All 1 is a room that it does not tint. */
-    float painted[kGameColourChannels + 1] = {1, 1, 1, 1};
+    std::array<float, kGameColourChannels + 1> painted{1, 1, 1, 1};
 };
 /** What the view of one player shows in this tick. */
 struct GameRoomShot {

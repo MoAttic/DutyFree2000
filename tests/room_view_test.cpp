@@ -210,7 +210,7 @@ void check_shot(const GameRoomShot &shot) {
         assert(share == 1);
     }
     // The game tints painted colours from the low byte on, red first, in parts of 256.
-    const float (&tint)[4] = shot.lights[1].painted;
+    const auto &tint = shot.lights[1].painted;
     assert(tint[0] == 0 && tint[1] == 0 && tint[2] == 51 / 256.0f && tint[3] == 255 / 256.0f);
     assert(shot.lights[1].room == 2 && shot.lights[1].scale[0] == 1);
     assert(near(shot.lights[1].scale[1], 0.2f) && shot.lights[1].scale[2] == 0);

@@ -190,8 +190,9 @@ uint64_t submit_mesh(const MeshDraw &draw);
 /** Records mesh draws that one id stands for. Returns 0 for none, or when submit_mesh would refuse
  *  one of them, and records nothing then. */
 uint64_t submit_meshes(std::vector<MeshDraw> draws);
-/** The bit of a draw name, which no draw id has. */
-inline constexpr uint64_t kDrawNameBit = uint64_t{1} << 63;
+/** The top bit of a draw name, which no draw id has. */
+inline constexpr uint32_t kDrawNameShift = 63;
+inline constexpr uint64_t kDrawNameBit = uint64_t{1} << kDrawNameShift;
 /** Gives a kept draw a name that its caller works out from the game alone, so the name may be
  *  written where every machine of a match must hold the same, which an id of this process may not.
  *  The name MUST have kDrawNameBit set. A later draw of the name takes its place. share_draw and

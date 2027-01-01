@@ -72,13 +72,16 @@ MoTechVec3 lightmap_texel(const MoTechLightImage &image, uint32_t x, uint32_t y)
 std::optional<MoTechVec3> sample_lightmap(const LightLevel &level, uint32_t room, uint32_t surface,
                                           const float (&uv2)[2]);
 
+/** The channels of a painted color: red, green, blue and alpha. */
+inline constexpr size_t kPaintedChannels = 4;
+
 /** What the animated light of a room multiplies the colors of its lights by in this frame. */
 struct RoomScale {
     uint32_t room;
     MoTechVec3 scale;
     /** What the game multiplies the painted colors of the room by, above the least light that it
      *  leaves them: red, green, blue and alpha. All 1 is a room that it does not tint. */
-    std::array<float, 4> painted{1, 1, 1, 1};
+    std::array<float, kPaintedChannels> painted{1, 1, 1, 1};
 };
 
 /** What changes from frame to frame. */

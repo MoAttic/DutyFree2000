@@ -937,10 +937,8 @@ void rooms_view(const float (&view_projection)[sys::kMatrixFloats],
     std::vector<RoomScale> rooms;
     rooms.reserve(colors.size());
     for (const RoomColor &color : colors) {
-        const auto &painted = color.painted;
-        rooms.push_back({color.room,
-                         {color.scale[0], color.scale[1], color.scale[2]},
-                         {painted[0], painted[1], painted[2], painted[3]}});
+        rooms.push_back(
+            {color.room, {color.scale[0], color.scale[1], color.scale[2]}, color.painted});
     }
     session().rooms.view(view_projection, sys::live_camera().newest(), std::move(rooms));
 }

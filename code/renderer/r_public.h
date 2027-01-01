@@ -7,6 +7,7 @@
 #include "sys/sys_motech.h"
 #include "sys/sys_public.h"
 #include "sys/sys_time.h"
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -150,7 +151,7 @@ inline constexpr int kRoomColorChannels = 3;
 struct RoomColor {
     uint32_t room;
     float scale[kRoomColorChannels];
-    float painted[kRoomColorChannels + 1]; /**< As RoomScale has it. */
+    std::array<float, kRoomColorChannels + 1> painted; /**< As RoomScale has it. */
 };
 /** Starts a tick of the guest and says whether the host draws the rooms of the level in play. The
  *  host draws no fog, so Authentic leaves the rooms of a fogged level to the game. */

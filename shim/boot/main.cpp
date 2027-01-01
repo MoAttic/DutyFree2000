@@ -464,10 +464,8 @@ static void heard_room_view(const GameRoomShot &shot) {
     std::vector<dfs::renderer::RoomColor> colors;
     colors.reserve(shot.lights.size());
     for (const GameRoomLight &light : shot.lights) {
-        const auto &painted = light.painted;
-        colors.push_back({light.room,
-                          {light.scale[0], light.scale[1], light.scale[2]},
-                          {painted[0], painted[1], painted[2], painted[3]}});
+        colors.push_back(
+            {light.room, {light.scale[0], light.scale[1], light.scale[2]}, light.painted});
     }
     dfs::renderer::rooms_view(shot.view_projection, colors);
 }
