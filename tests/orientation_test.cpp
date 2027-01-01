@@ -3,6 +3,7 @@
 // each change from the console, and the pixels a turned show puts on the glass. The window calls are
 // wrapped at the link and the presenter records, so no SDL window, driver or disc is needed.
 #include "dfs_check.h"
+#include "fakes/fake_diagnostics.h"
 #include "fakes/fake_disk.h"
 #include "qcommon/com_engine.h"
 #include "renderer/r_public.h"
@@ -93,7 +94,7 @@ namespace {
 void every_host_takes_every_choice() {
     const TsOptions base;
     for (const bool native : {false, true}) {
-        for (int value = 0; value < MOTECH_ORIENTATION_COUNT; ++value) {
+        for (int value = 0; value < static_cast<int>(MOTECH_ORIENTATION_COUNT); ++value) {
             TsOptions next = base;
             next.orientation = value;
             CHECK(renderer::unavailable_option(next, base, 1, native).empty());
@@ -151,6 +152,8 @@ void the_turn_reaches_the_pixels(const sys::Presentation &placement) {
 int main() {
     test_begin();
     every_host_takes_every_choice();
+    // Unit tests start headless, where no display option is applied at all.
+    sys::fake_diagnostics().headless = false;
 
     const std::filesystem::path folder = "/orientation";
     dfs::test::fake_disk().put(folder / "config.cfg", "seta r_orientation \"90\"\n");
