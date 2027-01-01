@@ -5,6 +5,7 @@
 #include "dfs_check.h"
 #include "fakes/soft_gpu.h"
 #include "sys/sys_backdrop.h"
+#include "sys/sys_software.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -258,6 +259,33 @@ void the_overlay_stays_in_place() {
     CHECK(moved.runs[0].vertices[0].x == 200 && moved.runs[0].vertices[0].y == 175);
 }
 
+/** At every turn of a landscape window a menu backdrop reaches every pixel on the glass, with the
+ *  menu picture behind it or without. */
+void a_turned_backdrop_covers_the_window() {
+    constexpr sys::Size kGlass{192, 108};
+    for (uint32_t turns = 0; turns < 4; ++turns) {
+        int black = 0, pictures = 0;
+        sys::SoftwareDevice device([&](std::span<const uint32_t> pixels, sys::Size size) {
+            CHECK(size.w == kGlass.w && size.h == kGlass.h);
+            black += static_cast<int>(std::count(pixels.begin(), pixels.end(), kBlack));
+            ++pictures;
+        });
+        g_api = &device.api();
+        sys::set_gpu_enqueue_hook(serve);
+        queue_target(kTarget, {64, 48}, kWhite, kWhite);
+        sys::set_gpu_enqueue_hook(nullptr);
+        sys::GpuDisplay display;
+        display.target = kTarget;
+        display.source = {0, 0, 64, 48};
+        for (const auto backdrop : {sys::Backdrop::Alone, sys::Backdrop::Behind}) {
+            auto placement = smoky(backdrop, true);
+            placement.turns = turns;
+            device.show(display, sys::turned_size(kGlass, turns), placement, nullptr);
+        }
+        CHECK(pictures == 2 && black == 0);
+    }
+}
+
 /** A device owner that brings no cache is refused. */
 void a_backdrop_needs_its_cache() {
     test::SoftGpu soft;
@@ -283,6 +311,7 @@ int main(int argc, char **argv) {
     cases.run("a_wide_picture_keeps_its_middle", a_wide_picture_keeps_its_middle);
     cases.run("fields_weave", fields_weave);
     cases.run("the_overlay_stays_in_place", the_overlay_stays_in_place);
+    cases.run("a_turned_backdrop_covers_the_window", a_turned_backdrop_covers_the_window);
     cases.run("a_backdrop_needs_its_cache", a_backdrop_needs_its_cache);
     return test_finish();
 }
