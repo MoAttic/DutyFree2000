@@ -7,6 +7,7 @@
 #include "disc.h"
 #include "fakes/fake_host.h"
 #include "install.h"
+#include "level/open_pack.h"
 #include "level/p4ck.h"
 #include "level/sound_wav.h"
 #include "record_fixture.h"
