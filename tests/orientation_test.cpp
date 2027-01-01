@@ -48,7 +48,7 @@ class Recorder final : public sys::Presenter {
         return {};
     }
     sys::Size output() const override {
-        return kUpright;
+        return sys::turned_size(kUpright, sys::screen_turns());
     }
     uint64_t presented() const override {
         return 0;
@@ -167,7 +167,11 @@ int main() {
     CHECK(shown_turns(screen, 1) == 1);
     CHECK(sys::screen_turns() == 1);
     CHECK(!g_window.placed.empty() && g_window.placed.back() == 1);
-    the_turn_reaches_the_pixels(screen.placement);
+    CHECK(screen.placement.backdrop == sys::Backdrop::Around);
+    // The quarters are judged as a match shows them, without the smoke of a menu.
+    sys::Presentation match = screen.placement;
+    match.backdrop = sys::Backdrop::None;
+    the_turn_reaches_the_pixels(match);
 
     // Each later choice applies at once and is saved for the next launch.
     uint64_t field = 1;
@@ -178,6 +182,9 @@ int main() {
         CHECK(engine->exec((std::string("seta r_orientation ") + text).c_str()));
         CHECK(shown_turns(screen, ++field) == turns);
         CHECK(sys::screen_turns() == turns && g_window.placed.back() == turns);
+        // A menu turned on its side lies on smoke that fills the window.
+        CHECK(screen.placement.backdrop ==
+              (turns % 2 != 0 ? sys::Backdrop::Around : sys::Backdrop::None));
         CHECK(dfs::test::fake_disk()
                   .text((folder / "config.cfg").string())
                   .find(std::string("seta r_orientation \"") + text + "\"") != std::string::npos);

@@ -155,7 +155,8 @@ constexpr Scale fit_scale(Scale wanted, Size gs, int limit) {
 enum class Backdrop : uint8_t {
     None,   /**< The picture alone, on black. */
     Behind, /**< The smoke around the 4 by 3 menu picture of the guest, which draws its own. */
-    Alone   /**< The smoke with only the overlay on it, for a menu of the host. */
+    Alone,  /**< The smoke with only the overlay on it, for a menu of the host. */
+    Around  /**< The smoke around the whole picture, where it stands as without smoke. */
 };
 /** How the host puts a frame on screen. Scaling, filtering and brightness happen on the GPU, not in
  *  the pixels. */

@@ -722,13 +722,20 @@ sys::NativeInput show(const sys::GpuDisplay &display, const sys::Presentation &p
     return input;
 }
 
-/** The smoke the screen needs: under the options of the main menu, or around a wallpaper page. */
-sys::Backdrop backdrop_for(const Session &s, const OptionsMenu *shown, bool gameplay) {
+/** The smoke the screen needs: under the options of the main menu, around a wallpaper page, and
+ *  beside every other menu of a picture turned on its side. Upright, that picture is taller than it
+ *  is wide, so a menu fills only a column of the window. */
+sys::Backdrop backdrop_for(const Session &s, const OptionsMenu *shown, bool gameplay,
+                           sys::Size output) {
+    const bool column = sys::screen_turns() % 2 != 0 && output.h > output.w;
+    const sys::Backdrop beside = column ? sys::Backdrop::Around : sys::Backdrop::None;
     if (shown) {
-        return shown->context() == OptionsContext::Main ? sys::Backdrop::Alone
-                                                        : sys::Backdrop::None;
+        return shown->context() == OptionsContext::Main ? sys::Backdrop::Alone : beside;
     }
-    return s.wallpaper_fields > 0 && !gameplay ? sys::Backdrop::Behind : sys::Backdrop::None;
+    if (gameplay) {
+        return sys::Backdrop::None;
+    }
+    return s.wallpaper_fields > 0 ? sys::Backdrop::Behind : beside;
 }
 
 /** Draws one frame through the presenter with the overlay the screen needs, and returns what the
@@ -745,9 +752,10 @@ sys::NativeInput render_frame(Session &s, const sys::GpuDisplay &display, sys::S
     const bool gameplay = in_gameplay(s);
     auto placement = presentation(options);
     // The support screen lies on the clouds alone, so the title of the guest does not show.
-    placement.backdrop = support ? sys::Backdrop::Alone : backdrop_for(s, shown, gameplay);
+    placement.backdrop =
+        support ? sys::Backdrop::Alone : backdrop_for(s, shown, gameplay, output);
     if (placement.backdrop != sys::Backdrop::None) {
-        // A wallpaper page brings the phase of the guest. A menu of the host has none, so the
+        // A wallpaper page brings the phase of the guest. A menu without one has none, so the
         // waves run on the host clock at the speed of the front end.
         const int lines =
             s.host.version == kPalBaseVersion ? sys::kPalFieldLines : sys::kNtscFieldLines;

@@ -277,13 +277,40 @@ void a_turned_backdrop_covers_the_window() {
         sys::GpuDisplay display;
         display.target = kTarget;
         display.source = {0, 0, 64, 48};
-        for (const auto backdrop : {sys::Backdrop::Alone, sys::Backdrop::Behind}) {
+        for (const auto backdrop :
+             {sys::Backdrop::Alone, sys::Backdrop::Behind, sys::Backdrop::Around}) {
             auto placement = smoky(backdrop, true);
             placement.turns = turns;
             device.show(display, sys::turned_size(kGlass, turns), placement, nullptr);
         }
-        CHECK(pictures == 2 && black == 0);
+        CHECK(pictures == 3 && black == 0);
     }
+}
+
+/** A picture in a column keeps its whole width, where it stands without smoke, and the smoke lies
+ *  above and below it. */
+void the_smoke_goes_around_the_whole_picture() {
+    constexpr sys::Size kColumn{108, 192};
+    test::SoftGpu soft;
+    g_api = &soft.api();
+    sys::set_gpu_enqueue_hook(serve);
+    sys::GpuList list;
+    list.create_target(kTarget, {64, 48}, false);
+    const std::array pixels{kRed, kBlack, kBlack, kBlack, kBlack, kBlack, kBlack, kGreen};
+    list.upload_target(kTarget, {0, 0, 64, 48}, {8, 1}, pixels);
+    sys::gpu_enqueue(std::move(list));
+    sys::set_gpu_enqueue_hook(nullptr);
+    sys::GpuDisplay display;
+    display.target = kTarget;
+    display.source = {0, 0, 64, 48};
+    const auto alone = soft.show({}, kColumn, smoky(sys::Backdrop::Alone, true));
+    const auto shown = soft.show(display, kColumn, smoky(sys::Backdrop::Around, true));
+    const sys::Rect dest = sys::fit_output(kColumn, true);
+    const int middle = dest.y + dest.h / 2;
+    const auto at = [&](int x) { return shown[static_cast<size_t>(middle * kColumn.w + x)]; };
+    CHECK(channel(at(dest.x + dest.w / 16), 0) > 200);
+    CHECK(channel(at(dest.x + dest.w * 15 / 16), 8) > 200);
+    CHECK(shown.front() == alone.front() && shown.back() == alone.back());
 }
 
 /** A device owner that brings no cache is refused. */
@@ -312,6 +339,7 @@ int main(int argc, char **argv) {
     cases.run("fields_weave", fields_weave);
     cases.run("the_overlay_stays_in_place", the_overlay_stays_in_place);
     cases.run("a_turned_backdrop_covers_the_window", a_turned_backdrop_covers_the_window);
+    cases.run("the_smoke_goes_around_the_whole_picture", the_smoke_goes_around_the_whole_picture);
     cases.run("a_backdrop_needs_its_cache", a_backdrop_needs_its_cache);
     return test_finish();
 }

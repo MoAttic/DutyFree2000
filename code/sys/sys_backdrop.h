@@ -3,7 +3,8 @@
  * with the menu picture of the guest laid over the middle. The layers, their waves and their scroll
  * follow frontfxBgGfx and frontfxBgTick of the console, in the units of its 640 wide picture, so
  * the part around the picture continues the part the guest draws inside it. The textures repeat, so
- * no output size or shape has a seam, a border or a stretched texture. */
+ * no output size or shape has a seam, a border or a stretched texture. A picture turned on its side
+ * can also lie whole on them, where it stands without them. */
 #pragma once
 #include "sys_gpu.h"
 #include <cstdint>

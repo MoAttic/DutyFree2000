@@ -162,8 +162,7 @@ struct Picture {
 };
 
 /** Copies the fields of the picture to textures and adds the draws that lay it on the clouds. */
-void add_picture(GpuList &list, std::vector<MoTechGpuDraw> &draws, const Picture &from,
-                 Size target) {
+void add_picture(GpuList &list, std::vector<MoTechGpuDraw> &draws, const Picture &from, Rect dest) {
     const Rect part = from.part;
     list.create_texture(kBackdropField, {part.w, part.h}, 1);
     list.copy_target(from.display.target, kBackdropField, part);
@@ -172,7 +171,7 @@ void add_picture(GpuList &list, std::vector<MoTechGpuDraw> &draws, const Picture
         list.copy_target(from.display.other_field, kBackdropOtherField, part);
     }
     const Weave weave{from.woven ? part.h : 0, part.y, from.display.parity & 1};
-    const auto halves = picture(fit_output(target, false), weave);
+    const auto halves = picture(dest, weave);
     const std::array textures{kBackdropField, kBackdropOtherField};
     for (size_t i = 0; i < halves.size(); ++i) {
         if (!halves[i].empty()) {
@@ -185,7 +184,8 @@ void add_picture(GpuList &list, std::vector<MoTechGpuDraw> &draws, const Picture
 
 /** Says whether the display has a picture to lay on the clouds. */
 bool has_picture(const GpuDisplay &display, Presentation placement) {
-    const bool wanted = placement.backdrop == Backdrop::Behind;
+    const bool wanted =
+        placement.backdrop == Backdrop::Behind || placement.backdrop == Backdrop::Around;
     const bool named = display.target != MOTECH_GPU_NO_NAME;
     const bool sized = display.source.w > 0 && display.source.h > 0;
     return wanted && named && sized;
@@ -476,19 +476,22 @@ Size BackdropCache::compose(const MoTechGpuApi &device, const GpuDisplay &displa
         pipeline.one = kCloudFullAlpha / kByteMax;
         draws.push_back({pipeline, list.add_vertices(mesh), static_cast<uint32_t>(mesh.size())});
     }
-    const bool behind = has_picture(display, placement);
-    const bool woven = behind && display.other_field != MOTECH_GPU_NO_NAME;
-    if (behind) {
+    const bool pictured = has_picture(display, placement);
+    const bool woven = pictured && display.other_field != MOTECH_GPU_NO_NAME;
+    if (pictured) {
+        // Behind keeps the 4 by 3 menu of a wallpaper page, and Around keeps the whole frame.
+        const bool whole = placement.backdrop == Backdrop::Around;
         const Rect placed = fit_output(output, placement.widescreen);
-        const Rect part = menu_part(display.source, {placed.w, placed.h});
-        add_picture(list, draws, {display, part, woven, placement.linear}, size);
+        const Rect part = whole ? display.source : menu_part(display.source, {placed.w, placed.h});
+        const Rect dest = fit_output(size, whole && placement.widescreen);
+        add_picture(list, draws, {display, part, woven, placement.linear}, dest);
     }
     MoTechGpuPassCommand pass{};
     pass.color = kBackdropTarget;
     pass.clears_color = 1;
     pass.clear_color = kOpaqueBlack;
     list.pass(pass, draws);
-    if (behind) {
+    if (pictured) {
         list.destroy_texture(kBackdropField);
     }
     if (woven) {
