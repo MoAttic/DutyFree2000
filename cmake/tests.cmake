@@ -63,6 +63,12 @@ dfs_house(open_files_test)
 target_compile_options(open_files_test PRIVATE -UNDEBUG)
 target_link_libraries(open_files_test PRIVATE df_level df_p4ck df_host)
 add_test(NAME open_files COMMAND open_files_test)
+# The records of the game as JSON, both ways, from made up files.
+add_executable(records_test tests/records_test.cpp)
+dfs_house(records_test)
+target_compile_options(records_test PRIVATE -UNDEBUG)
+target_link_libraries(records_test PRIVATE df_level nlohmann_json::nlohmann_json)
+add_test(NAME records COMMAND records_test)
 # The models, levels and animations as glb files, both ways, from made up files.
 add_executable(glb_test tests/glb_test.cpp)
 dfs_house(glb_test)

@@ -131,8 +131,8 @@ Extracted extract(const fs::path &source, const fs::path &stage, const Progress 
         std::cerr << "DutyFree2000: not converted: " << reason << '\n';
     }
     // The game builds these packs from the open files, so the edition keeps no copy of them.
-    for (const std::string_view pack : df::level::kOpenPacks) {
-        df::host::remove_all(stage / "PAK" / ("asset-" + std::string(pack)));
+    for (const auto &pack : df::level::kOpenPacks) {
+        df::host::remove_all(stage / "PAK" / ("asset-" + std::string(pack.name)));
     }
     report_build(progress, "lighting data", 2);
     // Nothing reads the lighting data to play, so a level that is refused does not stop the setup.

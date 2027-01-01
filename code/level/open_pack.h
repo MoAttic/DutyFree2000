@@ -16,21 +16,22 @@ namespace df::level {
 /** The list of the open files, which open_export.h describes. */
 inline constexpr const char *kDiscListFile = "defs/disc.json";
 
-/** The packs of which every file has an open form: the levels, the models and the sounds. */
-inline constexpr std::array<std::string_view, 3> kOpenPacks = {"BG.PAK", "OB.PAK", "SFX.PAK"};
+/** A pack of which every file has an open form, and the first pack schema that had it open. */
+struct OpenPack {
+    std::string_view name;
+    int since;
+};
+/** The levels, the textures with the small records of the game, the models and the sounds. */
+inline constexpr std::array<OpenPack, 4> kOpenPacks = {
+    {{"BG.PAK", 3}, {"MISC.PAK", 4}, {"OB.PAK", 3}, {"SFX.PAK", 2}}};
 
-/** The one earlier schema whose open files stay in use, and the packs that became open after it. */
-inline constexpr int kKeptSchema = 2;
-inline constexpr std::array<std::string_view, 2> kOpenedSince = {"BG.PAK", "OB.PAK"};
+/** The first schema whose open files stay in use, as those of every later one do. */
+inline constexpr int kFirstKeptSchema =
+    std::ranges::min_element(kOpenPacks, {}, &OpenPack::since)->since;
 
 /** Tells whether the game reads a pack of the disc from the open files. */
 constexpr bool is_open_pack(std::string_view name) {
-    return std::ranges::find(kOpenPacks, name) != kOpenPacks.end();
-}
-
-/** Tells whether a pack became open after the schema whose files stay in use. */
-constexpr bool is_opened_since(std::string_view name) {
-    return std::ranges::find(kOpenedSince, name) != kOpenedSince.end();
+    return std::ranges::find(kOpenPacks, name, &OpenPack::name) != kOpenPacks.end();
 }
 
 /** A file of a pack as the list names it. The path of a file without a byte is empty. */
@@ -45,8 +46,9 @@ using OpenFileReader = std::function<std::vector<uint8_t>(const std::string &pat
  *  std::runtime_error when the list is of another schema or does not name the pack. */
 std::vector<Listed> listed_files(std::string_view list, std::string_view name);
 
-/** The packs of a list of the kept schema whose open files stay as they are. Nothing for any other
- *  text. */
+/** The packs of a list of an earlier schema whose open files stay as they are: all but those that
+ *  became open since. Nothing for a list from before the first kept schema and for any other text.
+ */
 std::map<std::string, std::vector<Listed>> kept_packs(std::string_view list);
 
 /** The form that a listed file has on the disc. Throws std::runtime_error and names an open file

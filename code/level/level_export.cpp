@@ -20,8 +20,8 @@ namespace fs = std::filesystem;
 constexpr size_t kMaxAlbedoBytes = 256ull * 1024ull * 1024ull;
 /** The folder of the stage that takes the light scenes and albedo files. */
 constexpr const char *kLevelsFolder = "levels";
-/** The pack of the disc that holds the levels. They are read from its open files. */
-constexpr const char *kLevelPack = "BG.PAK";
+/** The packs of the disc that hold the levels and most textures. Both are read from open files. */
+constexpr const char *kLevelPack = "BG.PAK", *kTexturePack = "MISC.PAK";
 
 /** The number after a prefix of a name, when the name starts so. */
 std::optional<uint32_t> number_after(const std::string &name, std::string_view prefix) {
@@ -48,7 +48,7 @@ std::optional<uint32_t> level_of(const std::string &entry) {
     return number;
 }
 
-/** The texture number of a pack entry that is a numbered texture, textures/NNNN.qpm. */
+/** The texture number of a disc name that is a numbered texture, textures/NNNN.qpm. */
 std::optional<uint32_t> texture_of(const std::string &entry) {
     constexpr size_t kDigits = 4;
     const std::string name = lower(entry);
@@ -72,26 +72,31 @@ struct Place {
     size_t entry;
 };
 
-/** Where the open files of the levels are, and the numbered textures of all packs. The first pack
- *  that holds a texture wins. */
+/** Where the levels and the numbered textures are. An open texture wins, since the game looks into
+ *  its pack first, and then the first other pack that holds one. */
 struct Index {
+    fs::path root;
     std::vector<PackFile> packs;
     std::map<uint32_t, Listed> levels;
+    std::map<uint32_t, Listed> open_textures;
     std::map<uint32_t, Place> textures;
 };
 
-/** Notes the levels that the list of the open files names. */
-void index_levels(const fs::path &root, Index &index, ExportReport &report) {
+/** Notes the files that the list of the open files names for a pack, by the numbers in their disc
+ *  names. */
+void index_open_files(const fs::path &root, const char *pack,
+                      std::optional<uint32_t> (*number_of)(const std::string &),
+                      std::map<uint32_t, Listed> &files, ExportReport &report) {
     try {
-        for (const Listed &file : listed_in(root, kLevelPack)) {
-            if (const auto level = level_of(file.disc)) {
-                index.levels.try_emplace(*level, file);
+        for (const Listed &file : listed_in(root, pack)) {
+            if (const auto number = number_of(file.disc)) {
+                files.try_emplace(*number, file);
             }
         }
     } catch (const std::ios_base::failure &) {
         throw;
     } catch (const std::runtime_error &e) {
-        report.refused.push_back(std::string(kLevelPack) + ": " + e.what());
+        report.refused.push_back(std::string(pack) + ": " + e.what());
     }
 }
 
@@ -118,21 +123,25 @@ void index_pack(const fs::path &path, Index &index, ExportReport &report) {
     index.packs.push_back(std::move(*pack));
 }
 
-/** The unpacked bytes of an entry of the index. */
-std::vector<uint8_t> load(const Index &index, const Place &place) {
-    const PackFile &pack = index.packs[place.pack];
-    return load_entry(pack, pack.entries[place.entry]);
+/** The disc form of a texture. Throws std::runtime_error when no pack has it. */
+std::vector<uint8_t> load_texture(const Index &index, uint32_t material) {
+    const auto open = index.open_textures.find(material);
+    if (open != index.open_textures.end()) {
+        return disc_form(open->second, files_under(index.root));
+    }
+    const auto place = index.textures.find(material);
+    if (place == index.textures.end()) {
+        throw std::runtime_error("it is in no pack");
+    }
+    const PackFile &pack = index.packs[place->second.pack];
+    return load_entry(pack, pack.entries[place->second.entry]);
 }
 
 /** The decoded texture of one material. Its refusal names the texture. */
 AlbedoTexture texture_named(const Index &index, uint32_t material) {
     const std::string subject = "texture " + std::to_string(material);
-    const auto place = index.textures.find(material);
-    if (place == index.textures.end()) {
-        throw Refused(subject + " is in no pack");
-    }
     try {
-        return decode_albedo(load(index, place->second));
+        return decode_albedo(load_texture(index, material));
     } catch (const std::ios_base::failure &) {
         throw;
     } catch (const std::runtime_error &e) {
@@ -158,7 +167,8 @@ std::vector<AlbedoTexture> albedo_of(const Index &index, const Scene &scene) {
 }
 
 /** Decodes one level and writes its files. All of them are built before any is written. */
-void export_level(const fs::path &root, const Index &index, uint32_t number, const Listed &level) {
+void export_level(const Index &index, uint32_t number, const Listed &level) {
+    const fs::path &root = index.root;
     // Story and arcade levels never call roomlightSet, so none of their rooms is live.
     const Scene scene = decode(disc_form(level, files_under(root)), {});
     const auto binary = encode(scene, MOTECH_LIGHT_FILE_BINARY);
@@ -226,14 +236,18 @@ ExportReport export_lighting(const fs::path &root) {
     ExportReport report;
     host::make_dirs(root / kLevelsFolder);
     remove_lighting(root);
-    Index index;
+    Index index{root, {}, {}, {}, {}};
     for (const fs::path &pack : packs_of(root)) {
-        index_pack(pack, index, report);
+        // An older release left its copy of an open pack, which nothing reads any more.
+        if (!is_open_pack(name_on_disc(pack))) {
+            index_pack(pack, index, report);
+        }
     }
-    index_levels(root, index, report);
+    index_open_files(root, kLevelPack, level_of, index.levels, report);
+    index_open_files(root, kTexturePack, texture_of, index.open_textures, report);
     for (const auto &[number, level] : index.levels) {
         try {
-            export_level(root, index, number, level);
+            export_level(index, number, level);
             ++report.levels;
         } catch (const std::ios_base::failure &) {
             throw;

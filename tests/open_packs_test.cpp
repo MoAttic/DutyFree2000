@@ -8,6 +8,7 @@
 #include "level/open_export.h"
 #include "level/p4ck.h"
 #include "level/sound_wav.h"
+#include "record_fixture.h"
 #include "shape_fixture.h"
 #include <stdexcept>
 #include <string>
@@ -51,12 +52,21 @@ Bytes model_of(uint32_t word) {
 void put_edition() {
     fake_disk().clear();
     dfs::test::put_pack(kFolder, "eu", "digest");
-    fake_disk().put(kFolder / "defs/disc.json", R"({"schema": 3, "packs": {"SFX.PAK": [
+    fake_disk().put(kFolder / "defs/disc.json", R"({"schema": 4, "packs": {"SFX.PAK": [
         {"disc": "sfx/a.vag", "file": "audio/sfx/a.wav", "note": ""},
         {"disc": "sfx/b.vag", "file": "audio/sfx/b.wav", "note": ""}], "OB.PAK": [
         {"disc": "ob/a/a.raw", "file": "models/a/a.glb", "note": "model"},
         {"disc": "ob/b/b.raw", "file": "models/b/b.glb", "note": "model"}], "BG.PAK": [
-        {"disc": "bg/level3/level3.raw", "file": "levels/level3/level3.glb", "note": "level"}]}})");
+        {"disc": "bg/level3/level3.raw", "file": "levels/level3/level3.glb", "note": "level"}],
+        "MISC.PAK": [
+        {"disc": "pad/data/level3.raw", "file": "defs/pads/data/level3.json", "note": ""},
+        {"disc": "pad/data/level4.raw", "file": "defs/pads/data/level4.json", "note": ""},
+        {"disc": "mcard/a.ico", "file": "defs/icons/a.json", "note": ""}]}})");
+    fake_disk().put(kFolder / "defs/pads/data/level3.json",
+                    open_of("pad/data/level3.raw", dfs::test::pad_file(1)));
+    fake_disk().put(kFolder / "defs/pads/data/level4.json",
+                    open_of("pad/data/level4.raw", dfs::test::pad_file(2)));
+    fake_disk().put(kFolder / "defs/icons/a.json", open_of("mcard/a.ico", dfs::test::icon_file()));
     fake_disk().put(kFolder / "models/a/a.glb", open_of("ob/a/a.raw", model_of(1)));
     fake_disk().put(kFolder / "models/b/b.glb", open_of("ob/b/b.raw", model_of(2)));
     fake_disk().put(kFolder / "levels/level3/level3.glb",
@@ -94,7 +104,7 @@ void the_sounds_come_from_the_open_files() {
     const auto pack = build(kPack);
     CHECK(pack && file_of(*pack, "sfx/a.vag") == df::level::write_vag(sound_of(100)));
     CHECK(pack && file_of(*pack, "sfx/b.vag") == df::level::write_vag(sound_of(200)));
-    for (const char *other : {"PAK/MISC.PAK", "SFX.PAK", "MUSIC/1027.MSC", "PAK/"}) {
+    for (const char *other : {"PAK/ANIM.PAK", "SFX.PAK", "MUSIC/1027.MSC", "PAK/"}) {
         CHECK(!build(other));
     }
 }
@@ -131,6 +141,23 @@ void a_model_and_a_level_of_an_expansion_and_a_mod_win() {
     CHECK(levels && file_of(*levels, "bg/level3/level3.raw") == level);
 }
 
+void the_records_come_from_the_open_files_of_every_layer() {
+    put_edition();
+    const auto own = dfs::open_pack_build(kFolder, {})("PAK/MISC.PAK");
+    CHECK(own && file_of(*own, "pad/data/level3.raw") == dfs::test::pad_file(1));
+    CHECK(own && file_of(*own, "mcard/a.ico") == dfs::test::icon_file());
+    for (const char *level : {"level3", "level4"}) {
+        fake_disk().put(kFolder / "expansions/more/defs/pads/data" / (std::string(level) + ".json"),
+                        open_of("pad/a.raw", dfs::test::pad_file(3)));
+    }
+    fake_disk().put(kMods / "loud/defs/pads/data/level4.json",
+                    open_of("pad/a.raw", dfs::test::pad_file(4)));
+    const auto pack =
+        dfs::open_pack_build(kFolder, dfs::ModPack::load(kMods, "loud"))("PAK/MISC.PAK");
+    CHECK(pack && file_of(*pack, "pad/data/level3.raw") == dfs::test::pad_file(3));
+    CHECK(pack && file_of(*pack, "pad/data/level4.raw") == dfs::test::pad_file(4));
+}
+
 void a_broken_or_missing_file_is_named() {
     put_edition();
     fake_disk().put(kMods / "loud/audio/sfx/b.wav", "no sound");
@@ -156,6 +183,7 @@ int main() {
     a_sound_of_the_mod_wins();
     the_models_and_levels_come_from_the_open_files();
     a_model_and_a_level_of_an_expansion_and_a_mod_win();
+    the_records_come_from_the_open_files_of_every_layer();
     a_broken_or_missing_file_is_named();
     a_program_without_a_pack_builds_nothing();
     return test_finish();

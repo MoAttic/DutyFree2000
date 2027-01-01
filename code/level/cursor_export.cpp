@@ -6,8 +6,6 @@
 #include "pack_file.h"
 #include "png.h"
 #include <ios>
-#include <memory>
-#include <span>
 #include <stdexcept>
 #include <string_view>
 
@@ -15,10 +13,8 @@ namespace df::level {
 namespace {
 namespace fs = std::filesystem;
 
-/** The pack of the disc that holds the models, which are read from its open files. */
-constexpr const char *kModelPack = "OB.PAK";
-/** The pack of the disc with the textures, as the setup names it. */
-constexpr const char *kTexturePack = "PAK/asset-MISC.PAK";
+/** The packs of the disc that hold the models and the textures. Both are read from open files. */
+constexpr const char *kModelPack = "OB.PAK", *kTexturePack = "MISC.PAK";
 constexpr const char *kBrickModel = "ob/brick/brick.raw";
 constexpr const char *kCrystalModel = "ob/defend/crystals.raw";
 /** The part of the crystals that shows them whole. The later ones show them shattered. */
@@ -33,33 +29,6 @@ struct Origin {
 constexpr std::array<Origin, 2> kOrigins{
     {{kCrystalFiles, kCrystalModel, {"textures/0781.qpm", nullptr}},
      {kBrickFiles, kBrickModel, {"textures/0709.qpm", "textures/0708.qpm"}}}};
-
-/** The disc form of a model of an edition, from its open file. */
-std::vector<uint8_t> model_bytes(const fs::path &root, std::string_view name) {
-    const std::vector<Listed> models = listed_in(root, kModelPack);
-    const auto found =
-        std::ranges::find_if(models, [name](const Listed &file) { return file.disc == name; });
-    if (found == models.end()) {
-        throw std::runtime_error(std::string("no such model in ") + kModelPack);
-    }
-    return disc_form(*found, files_under(root));
-}
-
-/** Reads the textures of a pack of the disc. */
-TextureReader textures_of(const fs::path &path) {
-    if (!host::is_file(path)) {
-        throw std::runtime_error("the disc has no " + path.filename().string());
-    }
-    const std::shared_ptr<std::istream> in = host::open_read(path);
-    return pack_textures(
-        [in](size_t offset, size_t size) {
-            std::vector<uint8_t> bytes(size);
-            in->seekg(static_cast<std::streamoff>(offset));
-            in->read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(size));
-            return bytes;
-        },
-        static_cast<size_t>(host::size(path)));
-}
 
 /** Writes a file unless it is there. It gets its name once it is whole, so that a start after a
  *  broken write makes it again. */
@@ -89,8 +58,10 @@ bool lacks(const fs::path &root, const CursorFiles &files) {
 
 /** Writes the files of one cursor. All of them are built before any is written. */
 void export_cursor(const fs::path &root, const Origin &from) {
-    const TextureReader textures = textures_of(root / kTexturePack);
-    auto model = read_model(model_bytes(root, from.model));
+    const TextureReader textures = [&root](std::string_view name) {
+        return listed_form(root, kTexturePack, name);
+    };
+    auto model = read_model(listed_form(root, kModelPack, from.model));
     if (std::string_view(from.model) == kCrystalModel) {
         model = second_piece(model, kWholeCrystals);
     }

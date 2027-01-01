@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "open_kinds.h"
 #include "anim_glb.h"
+#include "misc_records.h"
 #include "png.h"
 #include "qpm.h"
 #include "shape_glb.h"
@@ -92,8 +93,20 @@ std::vector<uint8_t> close_moves(std::span<const uint8_t> open, std::string_view
     return close_animation(open, size);
 }
 
-/** How the files with geometry or movement end on the disc and in the pack. */
-constexpr std::string_view kRaw = ".raw", kGlb = ".glb";
+/** The open file of records, which needs no note. */
+template <std::vector<uint8_t> (*Open)(std::span<const uint8_t>)>
+OpenFile open_records(std::span<const uint8_t> disc) {
+    return {Open(disc), {}};
+}
+
+/** The records of such an open file. */
+template <std::vector<uint8_t> (*Close)(std::span<const uint8_t>)>
+std::vector<uint8_t> close_records(std::span<const uint8_t> open, std::string_view) {
+    return Close(open);
+}
+
+/** How the files with geometry, movement or records end on the disc and in the pack. */
+constexpr std::string_view kRaw = ".raw", kGlb = ".glb", kJson = ".json";
 
 constexpr std::array kKinds = {
     OpenKind{"textures/", ".qpm", "textures/", ".png", open_texture, close_texture},
@@ -102,7 +115,16 @@ constexpr std::array kKinds = {
     OpenKind{"ob/", kRaw, "models/", kGlb, open_model, close_geometry},
     OpenKind{"front/", kRaw, "models/front/", kGlb, open_model, close_geometry},
     OpenKind{"anim/", kRaw, "models/anim/", kGlb, open_moves, close_moves},
-    OpenKind{"bg/level", kRaw, "levels/level", kGlb, open_level, close_geometry}};
+    OpenKind{"bg/level", kRaw, "levels/level", kGlb, open_level, close_geometry},
+    OpenKind{"pad/", kRaw, "defs/pads/", kJson, open_records<open_pads>, close_records<close_pads>},
+    OpenKind{"propsetup/", kRaw, "defs/props/", kJson, open_records<open_props>,
+             close_records<close_props>},
+    OpenKind{"game/", kRaw, "defs/game/", kJson, open_records<open_demo>,
+             close_records<close_demo>},
+    OpenKind{"mapmaker/", ".dat", "defs/maps/", kJson, open_records<open_map>,
+             close_records<close_map>},
+    OpenKind{"mcard/", ".ico", "defs/icons/", kJson, open_records<open_icon>,
+             close_records<close_icon>}};
 } // namespace
 
 std::span<const OpenKind> open_kinds() {

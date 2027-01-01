@@ -84,6 +84,16 @@ std::vector<Listed> listed_in(const fs::path &root, std::string_view name) {
     return listed_files({reinterpret_cast<const char *>(list.data()), list.size()}, name);
 }
 
+std::vector<uint8_t> listed_form(const fs::path &root, std::string_view pack,
+                                 std::string_view name) {
+    const std::vector<Listed> files = listed_in(root, pack);
+    const auto found = std::ranges::find(files, name, &Listed::disc);
+    if (found == files.end()) {
+        throw std::runtime_error("no such file in " + std::string(pack));
+    }
+    return disc_form(*found, files_under(root));
+}
+
 void write_file(const fs::path &path, const std::vector<uint8_t> &bytes) {
     auto out = host::create(path);
     out->write(reinterpret_cast<const char *>(bytes.data()),

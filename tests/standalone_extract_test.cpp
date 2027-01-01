@@ -257,7 +257,7 @@ void a_lost_file_with_no_disc_exits_and_touches_nothing() {
     // A list of open files that names no file is corrupt.
     fake_disk().put(kLost, "png");
     fake_disk().put(kEdition / "defs/disc.json",
-                    R"({"schema": 3, "packs": {"MISC.PAK": [1], "BG.PAK": [], "OB.PAK": [],
+                    R"({"schema": 4, "packs": {"MISC.PAK": [1], "BG.PAK": [], "OB.PAK": [],
                         "SFX.PAK": []}})");
     CHECK(launch(options()) == 1);
     CHECK(fake::state.messages.find("1 files corrupt") != std::string::npos);

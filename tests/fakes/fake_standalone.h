@@ -101,7 +101,6 @@ inline void put_edition(const std::filesystem::path &folder, const std::string &
     disk.put(folder / boot, europe ? "eu" : "us-elf");
     disk.put(folder / "pack.json", europe ? "eu" : "us-2.0");
     disk.put(folder / "version.json", "{}");
-    disk.put(folder / "PAK/asset-MISC.PAK", "pak");
     put_list(folder);
     disk.put(folder / kTexture, "png");
     for (const auto &path : df::level::cursor_files()) {
@@ -150,7 +149,7 @@ namespace df::level {
 std::vector<std::string> export_cursors(const std::filesystem::path &root) {
     auto &curable = fake::state.curable;
     if (std::find(curable.begin(), curable.end(), root) == curable.end()) {
-        return {"ob/brick/brick.raw: no such model in OB.PAK"};
+        return {"ob/brick/brick.raw: no such file in OB.PAK"};
     }
     fake::state.cured.push_back(root);
     for (const auto &path : cursor_files()) {

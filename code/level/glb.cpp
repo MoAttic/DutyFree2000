@@ -180,7 +180,7 @@ constexpr auto kValues = [] {
 uint32_t digit(char c) {
     const uint32_t value = kValues[static_cast<uint8_t>(c)];
     if (value > kDigitMask) {
-        throw std::runtime_error("The extras of the glb file are damaged");
+        throw std::runtime_error("A text that holds bytes is damaged");
     }
     return value;
 }

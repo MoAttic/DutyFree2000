@@ -42,6 +42,11 @@ OpenFileReader files_under(const std::filesystem::path &root);
  *  std::runtime_error when there is no such list. */
 std::vector<Listed> listed_in(const std::filesystem::path &root, std::string_view name);
 
+/** The disc form of a file that such a list names for a pack. Throws std::runtime_error when it
+ * names no such file. */
+std::vector<uint8_t> listed_form(const std::filesystem::path &root, std::string_view pack,
+                                 std::string_view name);
+
 /** Writes a file. Throws std::ios_base::failure when that fails. */
 void write_file(const std::filesystem::path &path, const std::vector<uint8_t> &bytes);
 

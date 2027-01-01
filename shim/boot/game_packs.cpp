@@ -70,8 +70,8 @@ bool names_files(const nlohmann::json &entries) {
 /** Tells whether the open files of every pack that the game builds from them are listed. */
 bool lists_open_packs(const nlohmann::json &packs) {
     const auto &open = df::level::kOpenPacks;
-    return std::all_of(open.begin(), open.end(), [&packs](std::string_view pack) {
-        return packs.contains(std::string(pack));
+    return std::all_of(open.begin(), open.end(), [&packs](const auto &pack) {
+        return packs.contains(std::string(pack.name));
     });
 }
 
@@ -103,11 +103,15 @@ nlohmann::json disc_list(const fs::path &folder) {
 /** Tells whether an edition of an earlier release holds what the open packs are made from: the open
  *  files that stay in use, and its own copy of every other pack. */
 bool holds_open_packs(const fs::path &folder) {
-    const auto kept = list_of(folder, df::level::kKeptSchema);
+    nlohmann::json kept(nlohmann::json::value_t::discarded);
+    int schema = DF_PACK_SCHEMA_VERSION;
+    while (kept.is_discarded() && schema > df::level::kFirstKeptSchema) {
+        kept = list_of(folder, --schema);
+    }
     const auto &open = df::level::kOpenPacks;
-    return std::all_of(open.begin(), open.end(), [&](std::string_view pack) {
-        const std::string name(pack);
-        const bool stays = !df::level::is_opened_since(pack) && kept.contains(name);
+    return std::all_of(open.begin(), open.end(), [&](const auto &pack) {
+        const std::string name(pack.name);
+        const bool stays = pack.since <= schema && kept.contains(name);
         return stays || df::host::is_file(folder / (kPakPrefix + name));
     });
 }
@@ -120,7 +124,6 @@ Files expected_files(const fs::path &folder, const installer::Version &version) 
          {kImage, version.boot, "version.json", pack_manifest_name, df::level::kDiscListFile}) {
         add(path);
     }
-    add(std::string(kPakPrefix) + "MISC.PAK");
     for (const auto &path : df::level::cursor_files()) {
         add(path);
     }

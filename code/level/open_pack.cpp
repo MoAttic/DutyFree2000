@@ -39,22 +39,23 @@ std::map<std::string, std::vector<Listed>> kept_packs(std::string_view list) {
     std::map<std::string, std::vector<Listed>> kept;
     try {
         const auto json = nlohmann::json::parse(list);
-        if (json.at(kSchema) != kKeptSchema) {
+        const int schema = json.at(kSchema).get<int>();
+        if (schema < kFirstKeptSchema || schema >= DF_PACK_SCHEMA_VERSION) {
             return {};
         }
         for (const auto &[name, entries] : json.at(kPacks).items()) {
-            if (!is_opened_since(name)) {
-                kept.emplace(name, files_of(entries));
+            kept.emplace(name, files_of(entries));
+        }
+        for (const OpenPack &pack : kOpenPacks) {
+            const std::string name(pack.name);
+            if (pack.since > schema) {
+                kept.erase(name);
+            } else if (!kept.contains(name)) {
+                return {};
             }
         }
     } catch (const nlohmann::json::exception &) {
         return {};
-    }
-    const bool whole = std::ranges::all_of(kOpenPacks, [&kept](std::string_view name) {
-        return is_opened_since(name) || kept.contains(std::string(name));
-    });
-    if (!whole) {
-        kept.clear();
     }
     return kept;
 }

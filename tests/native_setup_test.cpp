@@ -9,6 +9,7 @@
 #include "install.h"
 #include "level/p4ck.h"
 #include "level/sound_wav.h"
+#include "record_fixture.h"
 #include "setup.h"
 #include "shape_fixture.h"
 #include "uninstall.h"
@@ -54,6 +55,23 @@ void put_u32(std::vector<uint8_t> &b, size_t off, uint32_t v) {
         b[off + i] = static_cast<uint8_t>((v >> (i * 8)) & 0xFFu);
 }
 
+/** A pack with one file. */
+std::vector<uint8_t> pack_with(const std::string &name, const std::vector<uint8_t> &file) {
+    const std::vector<df::p4ck::Planned> planned{{name, static_cast<uint32_t>(file.size())}};
+    const auto plan = df::p4ck::plan(planned);
+    std::vector<uint8_t> out(plan.size);
+    std::copy(plan.header.begin(), plan.header.end(), out.begin());
+    std::copy(plan.directory.begin(), plan.directory.end(), out.begin() + plan.directory_at);
+    std::copy(file.begin(), file.end(), out.begin() + plan.offsets[0]);
+    return out;
+}
+
+/** The first pack of a made up disc, which fills a sector and a part of the next. It names a file
+ *  without a byte. */
+std::vector<uint8_t> first_pack() {
+    return pack_with("textures/zzz.qpm", {});
+}
+
 /** The packs of a made up disc beside its first one. */
 using DiscPacks = std::vector<std::pair<std::string, std::vector<uint8_t>>>;
 
@@ -78,7 +96,8 @@ std::vector<uint8_t> make_disc_image(const std::string &boot, const std::string 
     auto r2 = entry("PAK", 18, 2048);
     std::memcpy(blocks[17].data(), r1.data(), r1.size());
     std::memcpy(blocks[17].data() + r1.size(), r2.data(), r2.size());
-    auto pk = entry(asset_name + ";1", 20, 2050);
+    const std::vector<uint8_t> first = first_pack();
+    auto pk = entry(asset_name + ";1", 20, static_cast<uint32_t>(first.size()));
     std::memcpy(blocks[18].data(), pk.data(), pk.size());
     size_t record = pk.size();
     for (const auto &[name, bytes] : packs) {
@@ -93,9 +112,8 @@ std::vector<uint8_t> make_disc_image(const std::string &boot, const std::string 
         }
     }
     std::memcpy(blocks[19].data(), program.data(), program.size());
-    std::memset(blocks[20].data(), 'a', 2048);
-    blocks[21][0] = 'b';
-    blocks[21][1] = 'c';
+    std::memcpy(blocks[20].data(), first.data(), 2048);
+    std::memcpy(blocks[21].data(), first.data() + 2048, first.size() - 2048);
     std::vector<uint8_t> out;
     if (mode == 0) {
         for (const auto &b : blocks)
@@ -173,7 +191,8 @@ void every_disc_format_extracts_every_edition() {
             const bool raw_bin = name.ends_with(".bin");
             CHECK(disk_text("/stage/disc.bin") == (raw_bin ? text_of(bytes) : iso));
             CHECK(disk_text("/stage/" + boot) == key);
-            CHECK(disk_text("/stage/PAK/asset-MISC.PAK") == std::string(2048, 'a') + "bc");
+            CHECK(!fake_disk().has("/stage/PAK/asset-MISC.PAK"));
+            CHECK(disk_text("/stage/defs/disc.json").find("textures/zzz.qpm") != std::string::npos);
             CHECK(disk_text("/stage/pack.json") == "{\"game\":\"dutyfree2000\",\"edition\":\"" +
                                                        key + "\",\"sha256\":\"" +
                                                        installer::versions[key == "us-2.0"   ? 0
@@ -220,31 +239,23 @@ std::vector<uint8_t> sound_file() {
     return df::level::write_vag(sound);
 }
 
-/** A pack with one file. */
-std::vector<uint8_t> pack_with(const std::string &name, const std::vector<uint8_t> &file) {
-    const std::vector<df::p4ck::Planned> planned{{name, static_cast<uint32_t>(file.size())}};
-    const auto plan = df::p4ck::plan(planned);
-    std::vector<uint8_t> out(plan.size);
-    std::copy(plan.header.begin(), plan.header.end(), out.begin());
-    std::copy(plan.directory.begin(), plan.directory.end(), out.begin() + plan.directory_at);
-    std::copy(file.begin(), file.end(), out.begin() + plan.offsets[0]);
-    return out;
-}
-
 void the_open_packs_of_the_disc_stay_as_open_files_alone() {
+    // The first pack of this disc is one that the game still reads itself.
     const auto extract = [](const DiscPacks &packs) {
         fake_disk().clear();
         fake_disk().put("/media/game.iso",
-                        text_of(make_disc_image("SLES_500.78", "eu", 0, "MISC.PAK", packs)));
+                        text_of(make_disc_image("SLES_500.78", "eu", 0, "ANIM.PAK", packs)));
         fake_disk().make_folder("/stage");
         return refusal([] { installer::extract("/media/game.iso", "/stage", {}, "eu"); });
     };
     const DiscPacks packs{{"BG.PAK", pack_with("bg/level3/level3.raw", dfs::test::level_file())},
+                          {"MISC.PAK", pack_with("pad/data/level3.raw", dfs::test::pad_file())},
                           {"OB.PAK", pack_with("ob/box/box.raw", dfs::test::object_file())},
                           {"SFX.PAK", pack_with("sfx/a.vag", sound_file())}};
     CHECK(extract(packs).empty());
-    for (const char *file : {"defs/disc.json", "levels/level3/level3.glb", "models/box/box.glb",
-                             "audio/sfx/a.wav", "PAK/asset-MISC.PAK", "disc.bin"}) {
+    for (const char *file :
+         {"defs/disc.json", "levels/level3/level3.glb", "models/box/box.glb", "audio/sfx/a.wav",
+          "defs/pads/data/level3.json", "PAK/asset-ANIM.PAK", "disc.bin"}) {
         CHECK(fake_disk().has(fs::path("/stage") / file));
     }
     CHECK(fake_disk().has("/media/game.iso"));
@@ -258,8 +269,10 @@ void the_open_packs_of_the_disc_stay_as_open_files_alone() {
         CHECK(disk_text("/raw/PAK/asset-" + name) == text_of(bytes));
     }
     // A pack that does not convert is named, and the image of the player stays.
-    for (const char *name : {"BG.PAK", "OB.PAK", "SFX.PAK"}) {
-        CHECK(extract({{name, std::vector<uint8_t>(3000, 'x')}}).find(name) != std::string::npos);
+    for (size_t bad = 0; bad < packs.size(); ++bad) {
+        DiscPacks torn = packs;
+        torn[bad].second.assign(3000, 'x');
+        CHECK(extract(torn).find(torn[bad].first) != std::string::npos);
         CHECK(fake_disk().has("/media/game.iso"));
     }
 }

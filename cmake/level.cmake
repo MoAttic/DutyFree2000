@@ -14,6 +14,7 @@ add_library(df_level STATIC
   code/level/cursor_models.cpp code/level/cursor_obj.cpp code/level/cursor_export.cpp
   code/level/open_export.cpp code/level/open_kinds.cpp code/level/open_pack.cpp
   code/level/pack_file.cpp
+  code/level/record_json.cpp code/level/misc_records.cpp code/level/icon_record.cpp
   code/level/sound_wav.cpp code/level/texture_png.cpp
   code/level/glb.cpp code/level/kept_bytes.cpp code/level/ob_model.cpp code/level/strips.cpp
   code/level/shapes.cpp code/level/shape_open.cpp code/level/shape_close.cpp code/level/redraw.cpp
