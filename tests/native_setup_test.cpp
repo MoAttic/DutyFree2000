@@ -254,8 +254,9 @@ void extraction_reports_its_progress_and_checks_the_edition() {
     CHECK(std::count(files.begin(), files.end(), "disc.bin") > 0);
     CHECK(std::count(files.begin(), files.end(), "PAK/MISC.PAK") > 0);
     CHECK(std::count(files.begin(), files.end(), "MUSIC/1001.MSC") == 1);
-    const std::string ogg = disk_text("/stage/audio/music/1001.ogg");
-    CHECK(df::level::music_match(music_track(), {ogg.begin(), ogg.end()}) > 3);
+    const std::string file = disk_text("/stage/audio/music/1001.ogg");
+    const std::vector<uint8_t> ogg(file.begin(), file.end());
+    CHECK(df::level::music_match(music_track(), ogg) > 3);
     // The image of the edition gives the track again, as an older edition needs it.
     const auto music = installer::disc_music("/stage/disc.bin");
     CHECK(music.tracks == std::vector<std::string>{"1001.MSC"});

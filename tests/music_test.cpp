@@ -293,7 +293,8 @@ void a_broken_ogg_file_is_silent() {
     const std::vector<uint8_t> whole = song_at(44100);
     std::vector<uint8_t> half = whole, torn = whole;
     half.resize(half.size() / 2);
-    std::fill(torn.begin() + 200, torn.end(), uint8_t{7});
+    torn.resize(200);
+    torn.resize(whole.size(), 7);
     for (const auto &bytes : {half, torn, std::vector<uint8_t>{'O', 'g', 'g', 'S', 1, 2, 3, 4}}) {
         song() = bytes;
         song().resize(std::max<size_t>(song().size(), kStreamMinBytes));

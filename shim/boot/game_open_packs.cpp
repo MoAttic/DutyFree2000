@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "boot/game_open_packs.h"
-#include "game/g_promote.h"
 #include "level/music_ogg.h"
 #include "level/open_pack.h"
 #include "level/pack_file.h"
@@ -12,6 +11,9 @@
 #include <string>
 #include <system_error>
 #include <utility>
+extern "C" {
+#include "game/g_promote.h"
+}
 
 namespace dfs {
 namespace {
