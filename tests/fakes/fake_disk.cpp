@@ -193,6 +193,14 @@ bool write_atomic(const fs::path &path, std::string_view bytes) {
     return true;
 }
 
+int write_private(const fs::path &path, std::string_view bytes) {
+    if (!write_atomic(path, bytes)) {
+        return MOTECH_ERR_IO;
+    }
+    fake_disk().owner_only.insert(dfs::test::key(path));
+    return MOTECH_OK;
+}
+
 bool write_file(const fs::path &path, std::string_view bytes) {
     const std::string name = dfs::test::key(path);
     if (path_kind(path) == MOTECH_FS_DIR ||

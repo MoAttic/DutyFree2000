@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 namespace dfs::sys {
@@ -24,6 +25,9 @@ void make_folder(const std::filesystem::path &path);
 std::filesystem::path real_path(const std::filesystem::path &path);
 /** Removes a file or a folder with all it holds. False when the host refuses. */
 [[nodiscard]] bool remove_tree(const std::filesystem::path &path);
+/** Replaces a file in one step with one that only the user of the process can read, and makes the
+ *  folders above it. Answers a MoTech status. */
+[[nodiscard]] int write_private(const std::filesystem::path &path, std::string_view bytes);
 /** Makes a folder and every folder above it. False when the host refuses. */
 [[nodiscard]] bool make_folders(const std::filesystem::path &path);
 /** The file of the running program with every link resolved, or nothing when the host cannot

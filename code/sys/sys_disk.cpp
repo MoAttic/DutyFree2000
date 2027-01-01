@@ -182,6 +182,19 @@ bool write_atomic(const std::filesystem::path &path, std::string_view bytes) {
     return replace_file(path, bytes);
 }
 
+/** Creates the parent folder and hands the write to MoTech, which owns the access rules. */
+int write_private(const fs::path &path, std::string_view bytes) {
+    std::error_code ec;
+    if (path.has_parent_path()) {
+        fs::create_directories(path.parent_path(), ec);
+    }
+    if (ec) {
+        return MOTECH_ERR_IO;
+    }
+    const MoTechFs *host = motech_fs_host();
+    return host->write_private(host->self, portable_path(path).c_str(), bytes.data(), bytes.size());
+}
+
 bool write_file(const fs::path &path, std::string_view bytes) {
     FILE *file = std::fopen(path.string().c_str(), "wb");
     if (!file) {

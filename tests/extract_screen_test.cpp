@@ -10,6 +10,9 @@
 #include <string>
 #include <string_view>
 #include <vector>
+extern "C" {
+#include <motech/font.h>
+}
 
 namespace {
 using dfs::intake::Canvas;
@@ -117,7 +120,7 @@ bool same_geometry(const MoTechExtractFrame &a, const MoTechExtractFrame &b) {
     for (size_t i = 0; same && i < a.line_count; ++i) {
         const MoTechExtractLine &one = a.lines[i], &other = b.lines[i];
         same = one.x == other.x && one.baseline_y == other.baseline_y && one.size == other.size &&
-               one.centered == other.centered;
+               one.align == other.align && one.checked == other.checked;
     }
     for (size_t i = 0; same && i < MOTECH_EXTRACT_WORDMARK_PARTS; ++i) {
         same = same_box(a.wordmark[i].dst, b.wordmark[i].dst);
@@ -235,14 +238,57 @@ void every_line_of_the_frame_is_drawn_to_the_last() {
     CHECK(frame.line_count == 4);
     const MoTechExtractLine &label = line_of(frame, "POWERED BY");
     CHECK(label.x > kWide / 2.0f && label.baseline_y < kHigh / 4.0f);
+    CHECK(label.align == MOTECH_EXTRACT_ALIGN_RIGHT);
     const GameFont font = block_font();
     const Canvas canvas = drawn(screen, &font);
     bool inked = false;
-    for (int dx = -20; dx <= 20; ++dx) {
+    for (int dx = -20; dx < 0; ++dx) {
         inked = inked || pixel(canvas, label.x + static_cast<float>(dx), label.baseline_y - 2) !=
                              0xff000000u;
     }
     CHECK(inked);
+    // A right aligned line ends on its x.
+    CHECK(pixel(canvas, label.x + 1.5f, label.baseline_y - 2) == 0xff000000u);
+}
+
+/** Tells whether the right half of the check mark of a line has ink. No text reaches it. */
+bool shows_check(const Canvas &canvas, const MoTechExtractLine &line, float text_width) {
+    MoTechExtractPlacement place{};
+    CHECK(motech_extract_line_place(&line, text_width, &place) == MOTECH_OK);
+    const MoTechFontQuad &check = place.check;
+    bool inked = false;
+    for (float y = check.y0; y < check.y1; y += 1.0f) {
+        for (float x = (check.x0 + check.x1) / 2; x < check.x1; x += 1.0f) {
+            inked = inked || pixel(canvas, x, y) != 0xff000000u;
+        }
+    }
+    return inked;
+}
+
+void a_finished_row_ends_with_a_check_mark_in_both_fonts() {
+    MoTechExtractScreen screen = screen_at_the_fonts();
+    CHECK(motech_extract_screen_add_rom(&screen, "TimeSplitters (USA)") == MOTECH_OK);
+    const MoTechExtractSummary summary{1, 1, 0};
+    CHECK(motech_extract_screen_complete(&screen, &summary) == MOTECH_OK);
+    MoTechExtractFrame frame = frame_of(screen);
+    const MoTechExtractLine &plain = line_of(frame, "Extracting TimeSplitters (USA)");
+    CHECK(plain.checked);
+    float width = 0;
+    CHECK(motech_font_measure(plain.text, plain.size, &width) == MOTECH_OK);
+    CHECK(shows_check(drawn(screen, nullptr), plain, width));
+
+    const MoTechExtractTheme theme = dfs::intake::game_theme();
+    CHECK(motech_extract_screen_fonts_ready(&screen, &theme) == MOTECH_OK);
+    CHECK(motech_extract_screen_advance(&screen, MOTECH_EXTRACT_PAUSE_SECONDS) == MOTECH_OK);
+    frame = frame_of(screen);
+    const MoTechExtractLine &swapped = line_of(frame, "Extracting TimeSplitters (USA)");
+    // A font with no ink leaves the check mark, which comes from the built in atlas. Each of its
+    // letters is 4 texels wide and its capitals 8 high, drawn at 0.7 of the size of the line.
+    GameFont blank = block_font();
+    blank.sheet.texels.assign(blank.sheet.texels.size(), 0);
+    const float across = 0.7f * swapped.size / (8.0f * dfs::sys::kMenuLine);
+    const auto texels = static_cast<float>(std::strlen(swapped.text) * 4);
+    CHECK(shows_check(drawn(screen, &blank), swapped, texels * across));
 }
 
 void only_the_press_of_a_button_counts() {
@@ -354,6 +400,7 @@ int main() {
     the_game_picture_writes_in_the_font_of_the_disc_in_white();
     a_space_is_never_drawn();
     every_line_of_the_frame_is_drawn_to_the_last();
+    a_finished_row_ends_with_a_check_mark_in_both_fonts();
     only_the_press_of_a_button_counts();
     a_press_on_the_finished_screen_plays_the_sweep_once_and_dismisses();
     the_font_and_the_sweep_are_read_from_the_disc();

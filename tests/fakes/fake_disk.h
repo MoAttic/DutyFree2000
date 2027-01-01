@@ -15,6 +15,8 @@ struct FakeDisk {
     std::map<std::string, std::string> files;
     std::set<std::string> folders{"/", "."};
     std::set<std::string> links;
+    /** The files that only the user of the process can read. */
+    std::set<std::string> owner_only;
     /** The file of the running program. */
     std::filesystem::path program = "/app/dutyfree2000";
 

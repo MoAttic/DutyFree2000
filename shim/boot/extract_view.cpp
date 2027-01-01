@@ -116,20 +116,30 @@ void draw_field(Canvas &canvas, const Field &field, const MoTechFontQuad &quad, 
     });
 }
 
-/** Draws a line in the built in font of MoTech. */
-void write_built_in(Canvas &canvas, const MoTechExtractLine &line) {
+/** The distance field atlas of the built in font of MoTech. It is static data, so it is there
+ *  before and after the font swap. */
+Field built_in_atlas() {
+    return {motech_font_atlas(), MOTECH_FONT_ATLAS_W, MOTECH_FONT_ATLAS_H};
+}
+
+/** The width of a line in the built in font. */
+float built_in_width(const MoTechExtractLine &line) {
     float width = 0;
-    std::array<MoTechFontQuad, MOTECH_EXTRACT_TEXT_CAP> quads{};
-    size_t count = 0;
     if (motech_font_measure(line.text, line.size, &width) != MOTECH_OK) {
         throw std::logic_error("The built in font cannot measure a line");
     }
-    const float x = line.centered ? line.x - width / 2 : line.x;
-    if (motech_font_layout(line.text, {line.size, x, line.baseline_y}, quads.data(), quads.size(),
-                           &count) != MOTECH_OK) {
+    return width;
+}
+
+/** Draws a line in the built in font of MoTech, its pen at a place. */
+void write_built_in(Canvas &canvas, const MoTechExtractLine &line, float pen_x) {
+    std::array<MoTechFontQuad, MOTECH_EXTRACT_TEXT_CAP> quads{};
+    size_t count = 0;
+    if (motech_font_layout(line.text, {line.size, pen_x, line.baseline_y}, quads.data(),
+                           quads.size(), &count) != MOTECH_OK) {
         throw std::logic_error("The built in font cannot lay out a line");
     }
-    const Field atlas{motech_font_atlas(), MOTECH_FONT_ATLAS_W, MOTECH_FONT_ATLAS_H};
+    const Field atlas = built_in_atlas();
     for (size_t i = 0; i < count; ++i) {
         draw_field(canvas, atlas, quads[i], motech_font_sdf_range(line.size), line.color);
     }
@@ -208,19 +218,28 @@ void draw_letter(Canvas &canvas, const dfs::sys::MenuImage &sheet,
     });
 }
 
-/** Draws a line in the font of the disc. Its texels are higher than wide, as the game draws them.
- */
-void write_game(Canvas &canvas, const GameFont &font, const MoTechExtractLine &line) {
+/** How wide a texel of the font of the disc is drawn in a line of a size. */
+float texel_across(const GameFont &font, float size) {
     const auto &capital = letter_of(font.letters, 'H');
     if (capital.height <= 0) {
         throw std::logic_error("The font of the disc has no capital letters");
     }
-    const float across =
-        kCapHeight * line.size / (static_cast<float>(capital.height) * dfs::sys::kMenuLine);
+    return kCapHeight * size / (static_cast<float>(capital.height) * dfs::sys::kMenuLine);
+}
+
+/** The width of a line in the font of the disc. */
+float game_width(const GameFont &font, const MoTechExtractLine &line) {
+    const int texels = walk(font.letters, line.text, [](const df::level::LetterRecord &, int) {});
+    return static_cast<float>(texels) * texel_across(font, line.size);
+}
+
+/** Draws a line in the font of the disc, its pen at a place. Its texels are higher than wide, as
+ *  the game draws them. */
+void write_game(Canvas &canvas, const GameFont &font, const MoTechExtractLine &line, float pen_x) {
+    const auto &capital = letter_of(font.letters, 'H');
+    const float across = texel_across(font, line.size);
     const float down = across * dfs::sys::kMenuLine;
     const std::string_view text(line.text);
-    const int width = walk(font.letters, text, [](const df::level::LetterRecord &, int) {});
-    const float left = line.centered ? line.x - static_cast<float>(width) * across / 2 : line.x;
     // The baseline of the font is the foot of its capital H.
     const int foot = capital.down + capital.height;
     walk(font.letters, text, [&](const df::level::LetterRecord &letter, int at) {
@@ -228,12 +247,33 @@ void write_game(Canvas &canvas, const GameFont &font, const MoTechExtractLine &l
         if (&letter == font.letters.letters.data()) {
             return;
         }
-        const MoTechRect box{left + static_cast<float>(at) * across,
+        const MoTechRect box{pen_x + static_cast<float>(at) * across,
                              line.baseline_y - static_cast<float>(foot - letter.down) * down,
                              static_cast<float>(letter.width) * across,
                              static_cast<float>(letter.height) * down};
         draw_letter(canvas, font.sheet, letter, box, line.color);
     });
+}
+
+/**
+ * Draws a line and its check mark where MoTech places them, in the font of the disc or, without
+ * one, in the built in font. The check mark is in the atlas of the built in font for both.
+ */
+void write_line(Canvas &canvas, const GameFont *font, const MoTechExtractLine &line) {
+    const float width = font != nullptr ? game_width(*font, line) : built_in_width(line);
+    MoTechExtractPlacement place{};
+    if (motech_extract_line_place(&line, width, &place) != MOTECH_OK) {
+        throw std::logic_error("A line of the frame cannot be placed");
+    }
+    if (font != nullptr) {
+        write_game(canvas, *font, line, place.pen_x);
+    } else {
+        write_built_in(canvas, line, place.pen_x);
+    }
+    if (line.checked) {
+        draw_field(canvas, built_in_atlas(), place.check, motech_font_sdf_range(line.size),
+                   line.color);
+    }
 }
 
 /** Draws one part of the wordmark. */
@@ -289,11 +329,7 @@ void paint(const MoTechExtractFrame &frame, const GameFont *font, Canvas &canvas
         throw std::logic_error("A frame asks for a font that is not read");
     }
     for (size_t i = 0; i < frame.line_count; ++i) {
-        if (built_in) {
-            write_built_in(canvas, frame.lines[i]);
-        } else {
-            write_game(canvas, *font, frame.lines[i]);
-        }
+        write_line(canvas, built_in ? nullptr : font, frame.lines[i]);
     }
     for (const MoTechExtractQuad &part : frame.wordmark) {
         draw_wordmark(canvas, part);

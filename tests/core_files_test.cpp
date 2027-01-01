@@ -46,6 +46,11 @@ static void table_checks(const fs::path &root) {
     assert(table_read(table, "link", 9, out) == MOTECH_ERR_INVALID);
     assert(table.write(table.self, "link", "x", 1) == MOTECH_ERR_INVALID);
     assert(!motech_fs_contained(&table, ".", "link/below"));
+    assert(table.write_private(table.self, "dir/secret", "key", 3) == MOTECH_OK);
+    assert(dfs::test::fake_disk().owner_only.count((root / "dir/secret").string()) == 1);
+    assert(table_read(table, "dir/secret", 3, out) == MOTECH_OK && out == "key");
+    assert(table.write_private(table.self, "dir", "x", 1) == MOTECH_ERR_IO);
+    assert(table.write_private(table.self, "link", "x", 1) == MOTECH_ERR_INVALID);
     int count = 0;
     auto visit = [](void *user, const char *) {
         ++*static_cast<int *>(user);

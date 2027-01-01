@@ -102,6 +102,17 @@ int table_write(void *self, const char *path, const void *data, size_t size) {
     });
 }
 
+/** The write_private entry of the table. */
+int table_write_private(void *self, const char *path, const void *data, size_t size) {
+    return guarded([&]() -> int {
+        const auto file = host_path(self, path);
+        if (path_kind(file) == MOTECH_FS_SYMLINK) {
+            return MOTECH_ERR_INVALID;
+        }
+        return write_private(file, {static_cast<const char *>(data), size});
+    });
+}
+
 /** The mkdir entry of the table. */
 int table_mkdir(void *self, const char *path) {
     return guarded([&]() -> int {
@@ -129,6 +140,7 @@ std::string portable_path(const fs::path &path) {
 }
 
 HostFs::HostFs(fs::path root)
-    : root_(std::move(root)), table_{&root_,      table_kind, table_read,      table_write,
-                                     table_mkdir, table_list, table_remove_all} {}
+    : root_(std::move(root)),
+      table_{&root_,      table_kind, table_read,       table_write,
+             table_mkdir, table_list, table_remove_all, table_write_private} {}
 } // namespace dfs::sys
