@@ -234,7 +234,7 @@ function(native_vectors name source)
     endforeach()
   endif()
   # The large vectors run as one more unit test per version, so each process fits the CPU budget.
-  if(source MATCHES "^game_native_(memory_windows|common)$")
+  if(source STREQUAL "game_native_memory_windows")
     foreach(version_index RANGE 2)
       add_test(NAME ${name}_heavy_${version_index} COMMAND ${name}_test ${version_index} 3 heavy)
     endforeach()

@@ -16,7 +16,7 @@ constexpr float kDegreesPerHalfTurn = 180.0f, kPiRadians = 3.14159265f;
 /** The arguments of matrixLook: the eye, the direction and the up vector, eight in registers and
  * the last one on the stack. */
 constexpr int kLookRegisters = 8;
-constexpr int kFovArgument = 1, kNearArgument = 2, kFarArgument = 3;
+constexpr int kTurnArgument = 3, kFovArgument = 1, kNearArgument = 2, kFarArgument = 3;
 constexpr int kW = 3;
 
 using EeRow = MatrixUnit::EeRow;
@@ -66,10 +66,12 @@ void set_turns(EeRow *m, const Vec3 &angles, const Vec3 &at) {
     set_translation(m, at);
 }
 
+/** The dot product. */
 EeFloat dot(const Vec3 &a, const Vec3 &b) {
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
+/** The cross product. */
 Vec3 cross(const Vec3 &a, const Vec3 &b) {
     return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
 }
@@ -181,7 +183,7 @@ void MatrixUnit::matrixRotZXY() {
 
 /** Writes a turn about the y axis and a translation. */
 void MatrixUnit::matrixTransRotY() {
-    set_turn(rows(0), 2, 0, number(3));
+    set_turn(rows(0), 2, 0, number(kTurnArgument));
     set_translation(rows(0), {number(0), number(1), number(2)});
 }
 

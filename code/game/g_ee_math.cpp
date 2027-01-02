@@ -129,6 +129,9 @@ constexpr EeFloat kQuarterPieces[] = {1.5703125000e+00f, 4.5776367188e-04f, 2.59
                                       3.2756352257e-22f, 6.3331015649e-25f};
 
 constexpr int kDigitBits = 8, kDigitBase = 256, kDigitMax = 255, kOctants = 8;
+/** The product keeps this many bits before the point, which count eight quarter turns. */
+constexpr int kTurnBits = 3;
+constexpr EeFloat kTurnsKept = 8.0f, kPerTurnsKept = 0.125f;
 constexpr EeFloat kBase = 256.0f, kPerBase = 3.90625e-03f;
 /** The digits that the product starts with after the first, and the room for more. */
 constexpr int kFirstDigits = 9, kMostDigits = 20, kAngleParts = 3;
@@ -151,7 +154,7 @@ class LargeAngle {
         while (angle_[last_] == EeFloat(0.0f)) {
             --last_;
         }
-        skipped_ = std::max((exponent - 3) / kDigitBits, 0);
+        skipped_ = std::max((exponent - kTurnBits) / kDigitBits, 0);
         power_ = exponent - kDigitBits * (skipped_ + 1);
     }
 
@@ -188,7 +191,7 @@ class LargeAngle {
             z = product_[j - 1] + carry;
         }
         z = scaled(z, power_);
-        z -= EeFloat(8.0f) * ee_floor(z * EeFloat(0.125f));
+        z -= kTurnsKept * ee_floor(z * kPerTurnsKept);
         turns_ = z.whole();
         fraction_ = z - EeFloat::of(turns_);
         above_half_ = 0;
@@ -328,6 +331,7 @@ constexpr std::array<EeFloat, 6> kCosineTerms = {4.1666667908e-02f, -1.388888922
 /** Above these angles the cosine is taken from a constant that is close to it. */
 constexpr uint32_t kCosineSmallBits = 0x3e99999a, kCosineLargeBits = 0x3f480000,
                    kQuarterStep = 0x01000000;
+constexpr EeFloat kCosineLargeBase = 0.28125f;
 
 /** The sine of an angle that has no second part. */
 EeFloat kernel_sin(EeFloat x) {
@@ -364,7 +368,7 @@ EeFloat kernel_cos(const Reduced &angle) {
         return one - (half * z - (z * r - x * y));
     }
     const EeFloat base =
-        size > kCosineLargeBits ? EeFloat(0.28125f) : EeFloat::raw(size - kQuarterStep);
+        size > kCosineLargeBits ? kCosineLargeBase : EeFloat::raw(size - kQuarterStep);
     const EeFloat rest = half * z - base;
     return (one - base) - (rest - (z * r - x * y));
 }
@@ -398,6 +402,7 @@ EeFloat arc_ratio(EeFloat z) {
 struct CutRoot {
     EeFloat high, rest;
 };
+/** Cuts the root of a square. */
 CutRoot cut_root(EeFloat square, EeFloat root) {
     const EeFloat high = EeFloat::raw(root.bits & kTopFractionMask);
     return {high, (square - high * high) / (root + high)};

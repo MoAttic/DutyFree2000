@@ -164,6 +164,7 @@ std::string whole_digits(const Place &p, uint64_t value, int base) {
     return digits;
 }
 
+/** A text in capital letters. */
 std::string upper(std::string text) {
     std::transform(text.begin(), text.end(), text.begin(), [](char c) {
         return c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c;
@@ -171,6 +172,7 @@ std::string upper(std::string text) {
     return text;
 }
 
+/** A whole number that can be negative. */
 Value signed_value(const Place &p, uint64_t bits) {
     const auto value = p.wide ? static_cast<int64_t>(bits) : static_cast<int32_t>(bits);
     const uint64_t size =
@@ -179,6 +181,7 @@ Value signed_value(const Place &p, uint64_t bits) {
     return {sign_of(p, value < 0), whole_digits(p, size, kTen)};
 }
 
+/** A whole number without a sign, in the base that its place asks for. */
 Value unsigned_value(const Place &p, uint64_t bits) {
     const uint64_t value = p.wide ? bits : static_cast<uint32_t>(bits);
     constexpr int kEight = 8, kTen = 10, kSixteen = 16;
@@ -198,6 +201,7 @@ Value unsigned_value(const Place &p, uint64_t bits) {
     }
 }
 
+/** A number with a fraction. */
 Value float_value(const Place &p, uint64_t bits) {
     constexpr int kUsualPrecision = 6;
     constexpr size_t kMostLetters = 512;
@@ -228,34 +232,35 @@ Value text_value(const GuestCall &call, const Place &p, uint32_t address) {
             false};
 }
 
+/** Tells whether the kind of a place is one of some letters. */
+bool is_kind(const Place &p, std::string_view kinds) {
+    return p.kind != 0 && kinds.find(p.kind) != std::string_view::npos;
+}
+constexpr std::string_view kSignedKinds = "di", kUnsignedKinds = "uoxXp", kFloatKinds = "feEgG";
+
 /** Turns the next argument into the letters of a place. */
 Value value_of(const GuestCall &call, const Place &p, Arguments &arguments) {
-    switch (p.kind) {
-    case 'd':
-    case 'i':
-        return signed_value(p, arguments.next());
-    case 'u':
-    case 'o':
-    case 'x':
-    case 'X':
-    case 'p':
-        return unsigned_value(p, arguments.next());
-    case 'f':
-    case 'e':
-    case 'E':
-    case 'g':
-    case 'G':
-        return float_value(p, arguments.next());
-    case 's':
-        return text_value(call, p, static_cast<uint32_t>(arguments.next()));
-    case 'c':
-        return {"", std::string(1, static_cast<char>(arguments.next())), false};
-    case '%':
+    if (p.kind == '%') {
         return {"", "%", false};
-    default:
-        throw std::runtime_error(std::string("The game formats a text with an unknown place: ") +
-                                 p.kind);
     }
+    const uint64_t bits = arguments.next();
+    if (is_kind(p, kSignedKinds)) {
+        return signed_value(p, bits);
+    }
+    if (is_kind(p, kUnsignedKinds)) {
+        return unsigned_value(p, bits);
+    }
+    if (is_kind(p, kFloatKinds)) {
+        return float_value(p, bits);
+    }
+    if (p.kind == 's') {
+        return text_value(call, p, static_cast<uint32_t>(bits));
+    }
+    if (p.kind == 'c') {
+        return {"", std::string(1, static_cast<char>(bits)), false};
+    }
+    throw std::runtime_error(std::string("The game formats a text with an unknown place: ") +
+                             p.kind);
 }
 
 /** Fills a value up to the width of its place. */
@@ -265,9 +270,10 @@ std::string filled(const Place &p, const Value &value) {
     if (p.left) {
         return value.sign + value.digits + std::string(missing, ' ');
     }
-    const bool whole_number = p.kind != 'f' && p.kind != 'e' && p.kind != 'E' && p.kind != 'g' &&
-                              p.kind != 'G' && p.precision;
-    if (p.zeros && value.number && !whole_number) {
+    // A precision says how many digits a whole number has, so no zeros fill its place then.
+    const bool counted = p.precision && !is_kind(p, kFloatKinds);
+    const bool zeros = p.zeros && value.number;
+    if (zeros && !counted) {
         return value.sign + std::string(missing, '0') + value.digits;
     }
     return std::string(missing, ' ') + value.sign + value.digits;

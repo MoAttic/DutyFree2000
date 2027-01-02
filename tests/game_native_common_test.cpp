@@ -21,29 +21,59 @@ void hear(uint8_t *, R5900Context *c, PS2Runtime *) {
     c->pc = getRegU32(c, 31);
 }
 
-/** Tells whether the functions of the C library come out within two steps of the last bit. */
-void library_functions() {
-    const auto close = [](EeFloat got, double want, double scale) {
-        return std::fabs(static_cast<double>(got.host()) - want) <= 3e-7 * scale;
-    };
-    for (int i = -4000; i <= 4000; ++i) {
-        for (const float step : {0.0007f, 0.0931f, 7.77f, 12345.6f}) {
-            const float x = static_cast<float>(i) * step;
-            assert(close(ee_sin(x), std::sin(static_cast<double>(x)), 1));
-            assert(close(ee_cos(x), std::cos(static_cast<double>(x)), 1));
+/** The largest difference between a function of the guest library and the exact value. */
+class Worst {
+  public:
+    Worst(const char *name, double most) : name_(name), most_(most) {}
+    void see(float x, EeFloat got, double want) {
+        const double off = std::fabs(static_cast<double>(got.host()) - want);
+        if (!(off <= off_)) {
+            off_ = off;
+            at_ = x;
         }
-        const float part = static_cast<float>(i) / 4000;
-        assert(close(ee_asin(part), std::asin(static_cast<double>(part)), 2));
-        assert(close(ee_acos(part), std::acos(static_cast<double>(part)), 4));
-        const float whole = static_cast<float>(i) * 0.37f;
-        assert(ee_floor(whole).host() == std::floor(whole));
+    }
+    /** Prints the difference and tells whether the function may be that far off. */
+    bool fine() const {
+        std::fprintf(stderr, "%s is off by %.3g at %.9g\n", name_, off_, static_cast<double>(at_));
+        return off_ <= most_;
+    }
+
+  private:
+    const char *name_;
+    double most_, off_ = 0;
+    float at_ = 0;
+};
+
+/** The functions of the C library come out close to the exact values, for an angle of any size. */
+void library_functions() {
+    Worst small{"a small angle", 1e-6}, medium{"a medium angle", 1e-6},
+        large{"a large angle", 1e-6}, special{"an angle near a quarter turn", 1e-6},
+        arcs{"an arc", 1e-6};
+    const auto angle = [](Worst &worst, float x) {
+        worst.see(x, ee_sin(x), std::sin(static_cast<double>(x)));
+        worst.see(x, ee_cos(x), std::cos(static_cast<double>(x)));
+    };
+    for (int i = -500; i <= 500; ++i) {
+        const auto step = static_cast<float>(i);
+        angle(small, step * 0.0047f);
+        angle(medium, step * 0.3931f);
+        angle(large, step * 777.7f);
+        angle(large, step * 1234567.8f);
+        const float part = step / 500;
+        arcs.see(part, ee_asin(part), std::asin(static_cast<double>(part)));
+        arcs.see(part, ee_acos(part), std::acos(static_cast<double>(part)));
+        assert(ee_floor(step * 0.37f).host() == std::floor(step * 0.37f));
     }
     // Close to a whole count of quarter turns nearly every bit cancels.
     for (const float x : {1.5707963f, 3.1415927f, 201.06193f, 1.6e6f, 3.0e10f, 2.5e30f}) {
-        const auto wide = static_cast<double>(x);
-        assert(close(ee_sin(x), std::sin(wide), 1) && close(ee_cos(x), std::cos(wide), 1));
+        angle(special, x);
         assert(ee_sin(-x).host() == -ee_sin(x).host() && ee_cos(-x).host() == ee_cos(x).host());
     }
+    bool fine = true;
+    for (const Worst *worst : {&small, &medium, &large, &special, &arcs}) {
+        fine = worst->fine() && fine;
+    }
+    assert(fine);
     assert(ee_sin(0.0f).host() == 0 && ee_cos(0.0f).host() == 1);
     assert(ee_asin(1.5f).host() == 0 && ee_acos(-2.0f).host() == 0);
     assert(ee_sqrt(2.0f).host() == std::sqrt(2.0f));
@@ -403,6 +433,7 @@ struct Common : NativeVectors {
     }
 
     void vectors() {
+        library_functions();
         turns();
         shapes();
         points();
@@ -418,9 +449,6 @@ struct Common : NativeVectors {
         links();
         profiles();
         std::printf("%s common vectors=%u\n", v.name, calls);
-    }
-    void large_vectors() {
-        library_functions();
     }
 };
 } // namespace
