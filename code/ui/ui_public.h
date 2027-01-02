@@ -71,6 +71,10 @@ void attach(OptionsMenu &menu, OptionsSettings &store);
  *  makes the engine keep it for the next tick, and that tick writes the guest pads. The mouse is
  *  captured only while playing says a level runs unpaused. */
 void pump(OptionsContext context, bool playing, const std::function<void()> &drain);
+/** Reads the devices inside a tick, for a picture that is drawn now. What the menu leaves waits in
+ *  the Input plugin in its order, every press and release of it, and the engine takes it with the
+ *  next pump. So nothing reaches the game early, twice or never. */
+void listen(OptionsContext context);
 /** Waits for one host event and routes it, or closes the menu when the queue fails. */
 void wait(OptionsContext context);
 /** Samples the pads as owned by the menu, so the guest reads nothing. */

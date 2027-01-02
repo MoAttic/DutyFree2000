@@ -8,7 +8,6 @@
 #include "g_joy_input.h"
 #include "g_public.h"
 #include "native_table.h"
-#include "sys/sys_interp.h"
 #include "sys/sys_time.h"
 #include <algorithm>
 #include <cmath>
@@ -162,23 +161,37 @@ void the_guest_keeps_its_limits() {
     CHECK(near(degrees(turn.yaw), -100 * kDegreesPerCount) && turn.pitch == 0);
 }
 
-/** A picture between two ticks turns by what the mouse did since the tick, as a true rotation. */
-void a_late_picture_turns_the_view() {
-    MouseLook look;
-    const InputOptions with = options();
-    tick(look, with, 0);
-    float view[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-    dfs::sys::turn_view(look.late().m, view);
-    CHECK(view[0] == 1.0f && view[2] == 0.0f);
-    look.turn(with, {.counts = {1000, 0}}, kRate); // 22 degrees to the right
-    dfs::sys::turn_view(look.late().m, view);
-    const double angle = 22.0 * std::numbers::pi / 180.0;
-    // What was straight ahead, at minus one on the z axis, now stands to the left.
-    CHECK(near(-static_cast<double>(view[8]), -std::sin(angle), 1e-5));
-    CHECK(near(-static_cast<double>(view[10]), -std::cos(angle), 1e-5));
-    CHECK(near(degrees(look.take().yaw), -22, 1e-4));
-    look.place({0, 0, 1});
-    CHECK(look.late().m[0] == 1.0f);
+/** What a picture looks ahead by is what the next tick turns, for every option that shapes it, and
+ *  looking ahead takes nothing away. */
+void a_look_ahead_is_the_next_turn() {
+    const double angle = std::numbers::pi / 180.0;
+    for (const int smoothing : {0, 55}) {
+        for (const int acceleration : {0, 1}) {
+            MouseLook look;
+            InputOptions with = options();
+            with.smoothing = smoothing;
+            with.acceleration = acceleration;
+            with.accel_strength = 50;
+            tick(look, with, 80, 10);
+            look.settle({30, 48, 0.5f});
+            const LookInput input{{40, -500}, {angle, 0}};
+            for (int picture = 0; picture < 3; ++picture) {
+                const MoTechLookAngles ahead = look.ahead(with, input, kRate, 1.0);
+                CHECK(near(ahead.pitch, 2 * angle)); // what is left to the limit
+                CHECK(ahead.yaw != 0);
+            }
+            const MoTechLookAngles ahead = look.ahead(with, input, kRate, 1.0);
+            look.turn(with, input, kRate);
+            const LookTurn turned = look.take();
+            CHECK(near(degrees(turned.yaw) * angle, ahead.yaw));
+            CHECK(near(degrees(turned.pitch) * angle, ahead.pitch));
+            // The rest of the smoothed counts comes in with the time of the tick.
+            CHECK(look.ahead(with, {}, kRate, 0.0).yaw == 0);
+            CHECK((look.ahead(with, {}, kRate, 1.0).yaw != 0) == (smoothing != 0));
+            look.place({0, 0, 1});
+            CHECK(look.ahead(with, input, kRate, 1.0).yaw == 0);
+        }
+    }
 }
 
 // ---- the hooks on the guest, over made up guest functions
@@ -365,7 +378,7 @@ int main() {
     the_gyro_adds_to_the_mouse();
     a_placement_resets_the_mailbox();
     the_guest_keeps_its_limits();
-    a_late_picture_turns_the_view();
+    a_look_ahead_is_the_next_turn();
     dfs::sys::fake_diagnostics().native_promote = true;
     g_memory.resize(PS2_RAM_SIZE);
     dfs::look::start([](unsigned player) { return std::optional<unsigned>(player); });

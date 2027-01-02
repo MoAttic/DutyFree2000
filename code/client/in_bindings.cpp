@@ -471,6 +471,7 @@ void Pads::commit(unsigned player, MoTechTickRate rate) {
     if (player >= players_.size() || !devices_[player].connected) {
         return;
     }
+    rate_ = rate;
     players_[player].commit(rate);
     if (!asked_) {
         return;
@@ -484,6 +485,16 @@ void Pads::commit(unsigned player, MoTechTickRate rate) {
     players_[player].present_sticks(asked_->options);
     players_[player].present_look(asked_->options, asked_->use_mouse, rate);
     fresh_[player] = false;
+}
+
+MoTechLookAngles Pads::look_ahead(unsigned player, MoTechSeatVec counts, double share) const {
+    const Devices &held = devices_.at(player);
+    const bool turns = asked_ && asked_->use_mouse && held.connected;
+    if (!turns || rate_.ticks == 0) {
+        return {};
+    }
+    return players_[player].look_ahead(asked_->options, held.keyboard ? counts : MoTechSeatVec{},
+                                       rate_, share);
 }
 
 void Pads::cut_looks() {

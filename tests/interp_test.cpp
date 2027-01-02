@@ -230,6 +230,42 @@ static void live_camera_track() {
     assert(&live_camera() == &live_camera());
 }
 
+/** Commits a view that the look of the player turned by a yaw, or one that it does not lead. */
+static void commit_turned(LiveCamera &camera, double yaw, bool led = true) {
+    float view[16];
+    look(view, 0, 0, 0, 0.0f);
+    camera.turn({yaw, 0});
+    camera.capture(view);
+    camera.tick(false, led);
+}
+
+/** The turn that a picture still lacks: all of the later ticks but the part that is blended in. */
+static void a_picture_lacks_the_later_turns() {
+    LiveCamera camera;
+    assert(!camera.turn_after(0, 0.5));
+    commit_turned(camera, 8);
+    const uint64_t first = camera.newest()->tick;
+    assert(!camera.turn_after(first, 0)); // no picture turns at a cut
+    commit_turned(camera, 16);
+    const uint64_t held = first + 1;
+    assert(camera.turn_after(held, 0)->yaw == 0);
+    camera.turn({1, 2}); // the guest turned, and its camera comes later
+    assert(camera.turn_after(held, 0.5)->yaw == 1 && camera.turn_after(held, 0.5)->pitch == 2);
+    commit_turned(camera, 3);
+    commit_turned(camera, 32);
+    for (const double alpha : {0.0, 0.25, 1.0}) {
+        assert(camera.turn_after(held, alpha)->yaw == 32 + 4 * (1 - alpha));
+    }
+    assert(camera.turn_after(held + 1, 0.5)->yaw == 16);
+    // A scene camera does not follow the look, and no picture before or in it turns.
+    commit_turned(camera, 64, false);
+    assert(!camera.turn_after(held, 0) && !camera.turn_after(held + 3, 0));
+    commit_turned(camera, 4);
+    assert(!camera.turn_after(held + 3, 0) && camera.turn_after(held + 4, 0)->yaw == 0);
+    camera.reset();
+    assert(!camera.turn_after(held + 4, 0));
+}
+
 // Rates the game never used run on the same grid: one second holds exactly that many ticks, no
 // tick is off by more than a rounding unit, and the clock delivers every one of them.
 static void odd_tick_rates() {
@@ -284,6 +320,7 @@ static int test_main() {
     carried_view_projection();
     live_camera_track();
     steady_turn_has_even_steps();
+    a_picture_lacks_the_later_turns();
     odd_tick_rates();
     alpha();
     teleport();

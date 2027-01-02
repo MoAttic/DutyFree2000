@@ -37,6 +37,8 @@ class HostInput {
     void mouse_button(int button, bool down);
     /** Reports relative mouse motion. */
     void motion(float dx, float dy);
+    /** The mouse motion that the engine has not polled yet. It stays for the next poll. */
+    MoTechSeatVec motion_waiting() const;
     /** Reports one wheel click, which counts as pressed for one frame. */
     void wheel(bool up);
     /** Reports the state of a gamepad, counted from zero. */

@@ -55,7 +55,7 @@ void game_view_after_multiply(uint8_t *ram, uint32_t destination) {
         *tan_x = dfs_viewTanX(*tan_x, slot.last);
         // One snapshot per guest tick, since camTick ends here. A new camera player is a cut.
         static uint32_t last_player = 0;
-        dfs::sys::live_camera().tick(player != last_player);
+        dfs::sys::live_camera().tick(player != last_player, look_leads(call, player));
         last_player = player;
         return;
     }

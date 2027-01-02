@@ -330,8 +330,11 @@ add_test(NAME pad COMMAND pad_test)
 add_test(NAME options_menu COMMAND options_menu_test)
 if(NOT ANDROID AND NOT WIN32)
   # The game and menu input against a faked host at the sys seam.
-  dfs_adapter_test(window_input dfs_options)
+  dfs_adapter_test(window_input dfs_options tests/fakes/fake_input.cpp)
   add_test(NAME window_input COMMAND window_input_test)
+  # The mouse between two ticks, from the pump of the window over the engine to the guest and the picture.
+  dfs_adapter_test(late_look dfs_shim tests/fakes/fake_disk.cpp tests/fakes/fake_input.cpp)
+  add_test(NAME late_look COMMAND late_look_test)
   # Screen Orientation through the renderer of the player. The window calls are faked at the link.
   dfs_adapter_test(orientation dfs_renderer tests/fakes/fake_disk.cpp)
   target_link_options(orientation_test PRIVATE

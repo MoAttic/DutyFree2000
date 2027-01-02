@@ -19,6 +19,7 @@ Play use cases that span several parts of the program. They are checked by hand 
 - With `diag_capture_every` set, a run saves the first field it shows in each interval, even on a slow host.
 - A capture run exits 0 as soon as it wrote frame number `diag_capture_max`, without a timeout or a signal.
 - In a window, a key press reaches the pad of the guest.
+- In a level of your own disc at 120 FPS or more, every picture follows the mouse, and a fast turn shows no missing room or character at the edges.
 
 ## Ragdolls
 
@@ -47,7 +48,7 @@ This needs your own disc and a window, so no test runs it.
 
 ## Models, levels and animations as glb files
 
-These need your own disc, so no test runs them. The unit tests use made up files.
+These need your own disc, so no test runs them.
 
 - `df_tool open-check <disc> <empty folder>` refuses no file under `ob/`, `front/`, `anim/` or `bg/`, and names none of them as different.
 - The same check names no difference in the six packs, which the game gets from the open files, and no file of them without an open form.
@@ -60,7 +61,7 @@ These need your own disc, so no test runs them. The unit tests use made up files
 
 ## Music as Ogg files
 
-These need your own disc, so no test runs them. The unit tests use made up tracks.
+These need your own disc, so no test runs them.
 
 - `df_tool open-check <disc> <empty folder>` compares 27 music tracks with their open files and names none of them as different. It also prints the region that the game reads from `pack.json`.
 - A level plays its music without a seam where the track starts again.
@@ -69,7 +70,7 @@ These need your own disc, so no test runs them. The unit tests use made up track
 
 ## Playing without the disc
 
-These need your own disc, so no test runs them. The unit tests use a made up disc and guest.
+These need your own disc, so no test runs them.
 
 - Setting up from a disc writes no `disc.bin`, and the disc image stays as it was. The game then starts with the image moved away.
 - The front end, a story level and an arcade match load. The log names no sector that the edition lacks.
@@ -79,7 +80,7 @@ These need your own disc, so no test runs them. The unit tests use a made up dis
 
 ## Light scenes of the levels
 
-These need your own disc, so no test runs them. The unit tests use made up level files.
+These need your own disc, so no test runs them.
 
 - Setting up from a disc writes `levels/levelN.light_scene.bin` and `.json` for each story and arcade level, and prints no `no lighting data for` line.
 - Each of those levels also gets `levels/levelN.painted_light.bin`, and its rooms draw lit in Baked and Dynamic, outdoor rooms with no lamp nearby too.

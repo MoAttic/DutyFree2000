@@ -58,6 +58,15 @@ class MouseLook {
     bool aiming() const {
         return view_.aiming;
     }
+    /** Input side: what turn would turn the view by for this input, in radians. Nothing is turned,
+     *  so the next turn still takes the same input whole. The share of the tick that has passed is
+     *  the share of the smoothed rest of older input that is in it. */
+    MoTechLookAngles ahead(const InputOptions &options, LookInput input, MoTechTickRate rate,
+                           double share) const;
+    /** How much of the normal field of view the guest showed after the last tick. */
+    float zoom() const {
+        return view_.zoom;
+    }
     /** Simulation side: takes what the view turned since the tick before. */
     LookTurn take();
     /** Input side: the mouse is free, so nothing it did may turn the view later. */
@@ -69,8 +78,6 @@ class MouseLook {
     void place(const GuestView &view);
     /** Simulation side: the camera cut away or back, so the view starts again where it is. */
     void cut();
-    /** Between two ticks: the rotation from the view of the last tick to the view of now. */
-    MoTechLookRotation late() const;
 
   private:
     /** Frees a mailbox. */
@@ -79,8 +86,14 @@ class MouseLook {
             motech_look_mailbox_destroy(box);
         }
     };
-    /** Goes on from where the guest ended up. No tick turns that part again. */
-    void follow(const MoTechLookTune &tune);
+    /** How far the guest itself turned past the last tick, zero once the look went on from there.
+     */
+    MoTechLookAngles beyond() const;
+    /** Blends the counts of a poll with a share of the ones before, as the options say. */
+    MoTechSeatVec smooth(const InputOptions &options, MoTechSeatVec counts, double share) const;
+    /** Turns a look by smoothed counts and by the gyro. */
+    void steer(MoTechLook &look, const InputOptions &options, LookInput input,
+               MoTechTickRate rate) const;
 
     std::unique_ptr<MoTechLookMailbox, Delete> box_;
     MoTechLook live_{}, ticked_{};

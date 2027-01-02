@@ -21,6 +21,10 @@ class GyroAim {
     void read(const InputOptions &options, const MoTechSensorEvent &reading, MoTechGyroHold hold);
     /** Gives the turn since the last call, in radians, and forgets it. */
     MoTechLookAngles take();
+    /** The turn that take would give, which stays. */
+    MoTechLookAngles waiting() const {
+        return turned_;
+    }
     /** Another device takes the seat, so nothing that was measured counts any more. */
     void reset();
 

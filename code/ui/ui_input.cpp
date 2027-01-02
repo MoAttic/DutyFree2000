@@ -459,6 +459,24 @@ void read_sensors(binding::Pads &pads) {
     }
 }
 
+/** Reports what every gamepad does now to the Input plugin. */
+void send_gamepads() {
+    const auto &gamepads = read_gamepads();
+    for (size_t i = 0; i < gamepads.size(); ++i) {
+        host_input().gamepad(i, gamepads[i]);
+    }
+}
+
+/** Takes every host event that waits. True when the menu owned one. */
+bool take_events(OptionsContext context) {
+    sys::Event event;
+    bool owned = false;
+    while (sys::next_event(event, false)) {
+        owned |= process_event(event, context);
+    }
+    return owned;
+}
+
 /** Takes the devices away from the guest while the menu owns them. */
 void hold_pads() {
     run_sensors({});
@@ -489,10 +507,7 @@ void write_pads(OptionsContext context, bool playing, const std::function<void()
     if (pads.bind(options, devices)) {
         input.replay();
     }
-    const auto &gamepads = read_gamepads();
-    for (size_t i = 0; i < gamepads.size(); ++i) {
-        input.gamepad(i, gamepads[i]);
-    }
+    send_gamepads();
     pads.begin_frame();
     drain();
     read_sensors(pads);
@@ -522,16 +537,18 @@ void guest_rumble(unsigned player, uint8_t small, uint8_t large) {
 } // namespace
 
 void pump(OptionsContext context, bool playing, const std::function<void()> &drain) {
-    sys::Event event;
-    bool owned = g_menu != nullptr && g_menu->open();
-    while (sys::next_event(event, false)) {
-        owned |= process_event(event, context);
-    }
-    if (owned) {
+    const bool menu_up = g_menu != nullptr && g_menu->open();
+    if (take_events(context) || menu_up) {
         hold_pads();
     } else {
         write_pads(context, playing, drain);
     }
+}
+
+void listen(OptionsContext context) {
+    (void)take_events(context);
+    send_gamepads();
+    read_sensors(binding::pads());
 }
 
 void wait(OptionsContext context) {

@@ -158,6 +158,20 @@ struct TickView {
     float view[kMatrixFloats]{};
 };
 
+/** Where the picture being presented lies, each in [0, 1]: on the way from the view of its tick to
+ *  the next one, and in the time of the field that runs. */
+struct PicturePlace {
+    double alpha = 1.0;
+    double share = 1.0;
+};
+
+/** What the look of the player turned a view by, in radians. A positive yaw turns left and a
+ *  positive pitch looks up. */
+struct ViewTurn {
+    double yaw = 0.0;
+    double pitch = 0.0;
+};
+
 /** What the live camera knows after the view of a tick. */
 enum class NextView : uint8_t {
     Unknown, /**< The tick is not kept, or never was. */
@@ -178,9 +192,15 @@ class LiveCamera {
         pending_ = pose;
         has_pending_ = true;
     }
+    /** Notes that the look of the player turned the guest, which the next commit shows. */
+    void turn(ViewTurn by) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        turning_ = {turning_.yaw + by.yaw, turning_.pitch + by.pitch};
+    }
     /** Commits the captured view as the next tick. cut marks a room change or new camera that must
-     *  not blend. No view blends into the first commit or over a step past kTeleportDistance. */
-    void tick(bool cut = false) {
+     *  not blend. No view blends into the first commit or over a step past kTeleportDistance. led
+     *  says that the view follows the look of the player. */
+    void tick(bool cut = false, bool led = false) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!has_pending_) {
             return;
@@ -189,7 +209,8 @@ class LiveCamera {
         const bool first = newest_ < oldest_;
         const bool snaps = first || teleported(at(newest_).pose, pending_, cut);
         ++newest_;
-        commits_[static_cast<size_t>(newest_ % kViewHistory)] = {pending_, snaps};
+        commits_[static_cast<size_t>(newest_ % kViewHistory)] = {pending_, snaps, led, turning_};
+        turning_ = {};
     }
     /** The view of the newest tick, nothing before the first commit. */
     std::optional<TickView> newest() const {
@@ -206,8 +227,7 @@ class LiveCamera {
      *  Throws when MoTech refuses the alpha or a rotation of a blend. */
     NextView view_from(uint64_t tick, double alpha, float *out) const {
         std::lock_guard<std::mutex> lock(mutex_);
-        const bool kept = tick >= oldest_ && tick <= newest_ && newest_ - tick < kViewHistory;
-        if (!kept) {
+        if (!kept(tick)) {
             return NextView::Unknown;
         }
         const MoTechPose &from = at(tick).pose;
@@ -217,11 +237,34 @@ class LiveCamera {
         }
         const Commit &next = at(tick + 1);
         MoTechPose between = from;
-        if (!next.snaps && motech_interp_pose(&from, &next.pose, alpha, &between) != MOTECH_OK) {
+        // At zero the view is the one of the tick to the bit, so a still picture is not drawn
+        // again.
+        const bool blends = !next.snaps && alpha != 0.0;
+        if (blends && motech_interp_pose(&from, &next.pose, alpha, &between) != MOTECH_OK) {
             throw std::runtime_error("MoTech refused the camera blend");
         }
         view_from_pose(between, out);
         return NextView::Known;
+    }
+    /** What the look of the player has turned the guest by that view_from does not show at the same
+     *  alpha. Nothing for an unknown tick, and when the view did not follow the look from that tick
+     *  on without a cut. */
+    std::optional<ViewTurn> turn_after(uint64_t tick, double alpha) const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!kept(tick)) {
+            return std::nullopt;
+        }
+        ViewTurn left = turning_;
+        for (uint64_t later = tick; later <= newest_; ++later) {
+            const Commit &commit = at(later);
+            if (commit.snaps || !commit.led) {
+                return std::nullopt;
+            }
+            const double missing = later == tick + 1 ? 1.0 - alpha : 1.0;
+            const double share = later == tick ? 0.0 : missing;
+            left = {left.yaw + share * commit.turn.yaw, left.pitch + share * commit.turn.pitch};
+        }
+        return left;
     }
     /** Forgets every commit so the camera reads as not started. The numbers go on, so a tick from
      *  before is never taken for a new one. */
@@ -229,14 +272,22 @@ class LiveCamera {
         std::lock_guard<std::mutex> lock(mutex_);
         oldest_ = newest_ + 1;
         has_pending_ = false;
+        turning_ = {};
     }
 
   private:
-    /** The pose of one tick, and whether the one before it must not blend into it. */
+    /** The pose of one tick, whether the one before it must not blend into it, whether it follows
+     *  the look of the player and what that look turned it by since the one before. */
     struct Commit {
         MoTechPose pose{};
         bool snaps = false;
+        bool led = false;
+        ViewTurn turn{};
     };
+    /** Whether the view of a tick is still here. The caller holds the lock. */
+    bool kept(uint64_t tick) const {
+        return tick >= oldest_ && tick <= newest_ && newest_ - tick < kViewHistory;
+    }
     /** The slot of a tick. The caller holds the lock. */
     const Commit &at(uint64_t tick) const {
         return commits_[static_cast<size_t>(tick % kViewHistory)];
@@ -245,6 +296,7 @@ class LiveCamera {
     mutable std::mutex mutex_;
     std::array<Commit, kViewHistory> commits_{};
     MoTechPose pending_{};
+    ViewTurn turning_{};               // since the newest commit
     uint64_t oldest_ = 1, newest_ = 0; // none is kept while the newest is below the oldest
     bool has_pending_ = false;
 };

@@ -11,7 +11,10 @@ extern "C" {
 #include "g_math.h"
 }
 #include "g_cam_native.h"
+#include "g_joy_input.h"
 #include "g_public.h"
+#include "sys/sys_interp.h"
+#include <numbers>
 #include <optional>
 #include <utility>
 
@@ -25,6 +28,10 @@ constexpr uint32_t kPitchByHand = 1;
 constexpr uint32_t kMovedByGuest = 6;
 /** The field of view of a player without a scope, in degrees. */
 constexpr int kNormalFovDegrees = 60;
+/** The camera modes that look from the eyes of the player (camTick of cam.c). */
+constexpr uint32_t kOwnEyes = 0, kOwnEyesAgain = 7;
+/** The radians of one unit of a turn. */
+constexpr double kRadiansPerUnit = 2.0 * std::numbers::pi / 4294967296.0;
 /** The degrees of one unit of a turn, which is 1/2^32 of a full turn. */
 constexpr double kDegreesPerUnit = 360.0 / 4294967296.0;
 /** A recorded turn keeps the upper half of each angle, the yaw in the high half of its word. */
@@ -114,6 +121,18 @@ void look_turn(GuestCall &call, uint32_t player) {
             static_cast<float>(static_cast<double>(turn.pitch) * kDegreesPerUnit);
         call.slot(player + kPlayerTurnMode) = kPitchByHand;
     }
+    if (game_pad_player(controller_of(call, player)) == 0) {
+        dfs::sys::live_camera().turn({turn.yaw * kRadiansPerUnit, turn.pitch * kRadiansPerUnit});
+    }
+}
+
+bool look_leads(const GuestCall &call, uint32_t player) {
+    const uint32_t mode = call.word(call.globals.camera);
+    const bool own_eyes = mode == kOwnEyes || mode == kOwnEyesAgain;
+    const bool own_turn = call.word(player + kPlayerMoveState) != kMovedByGuest;
+    const bool first = game_pad_player(controller_of(call, player)) == 0;
+    const bool live = first && !game_demo_replaying(call.ram);
+    return own_eyes && own_turn && live;
 }
 
 void look_settled(const GuestCall &call, uint32_t player) {

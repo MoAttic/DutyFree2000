@@ -73,6 +73,16 @@ void HostInput::motion(float dx, float dy) {
     queue_.push_back({MOTECH_INPUT_MOTION, MOTECH_DEVICE_MOUSE, 0, 0.0f, dx, dy});
 }
 
+MoTechSeatVec HostInput::motion_waiting() const {
+    MoTechSeatVec sum{};
+    for (const MoTechInputEvent &event : queue_) {
+        if (event.type == MOTECH_INPUT_MOTION) {
+            sum = {sum.x + event.dx, sum.y + event.dy};
+        }
+    }
+    return sum;
+}
+
 void HostInput::wheel(bool up) {
     wheel_[up ? 0 : 1] = true;
     button(binding::source_of(up ? binding::wheel_up : binding::wheel_down), true);

@@ -74,8 +74,11 @@ close in order. Stable first light needs all five and the frame time floors.
     later view by its depth, in every Lighting mode. Networked matches have no marks. `room_view_test`.
   - Open: a prop or a character moves by itself once a tick, until its pose is blended too. Split screen stands at the
     tick, since the live camera follows one player.
-  - Late look: what the mouse turned since the tick stands in only while the next view is not known. The picture on
-    screen is older than the newest tick, so adding it to a known view would count the turn twice.
+  - Late look: every picture of a running level reads the devices (`ui::listen`) and turns its view by what the mouse
+    did and that view does not hold yet (`dfs::look::late`). Each camera tick keeps the turn it took, so a known next
+    view counts only its missing part. The engine takes the same events with the next pump, so the next tick turns them
+    once and no press is lost. Past `kLateLimitDegrees` the picture waits for the tick, since the guest draws only what
+    its own view sees. Scenes, demos and split screen turn nothing late. `late_look_test`.
   - Open: guest records still draw the guest way until each record type feeds `submit_mesh` from interpolated poses.
 - Viewport, built: the frame fit, the menu, the HUD safe area and all text run on MoTech modules at any output size.
   Past 4:3 the guest's 2D draws keep their shape in a centred box, or at the edges with HUD layout Corners.

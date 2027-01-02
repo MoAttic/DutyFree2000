@@ -77,16 +77,30 @@ MouseLook::MouseLook() : box_(motech_look_mailbox_create()) {
     }
 }
 
-void MouseLook::follow(const MoTechLookTune &tune) {
+MoTechLookAngles MouseLook::beyond() const {
     if (!settled_) {
-        return;
+        return {};
     }
     const MoTechLookAngles guest = angles_of(view_);
-    const MoTechLookAngles beyond = {std::remainder(guest.yaw - ticked_.yaw, kFullTurn),
-                                     guest.pitch - ticked_.pitch};
-    accepted(motech_look_turn(&live_, &tune, beyond));
-    accepted(motech_look_turn(&ticked_, &tune, beyond));
-    settled_ = false;
+    return {std::remainder(guest.yaw - ticked_.yaw, kFullTurn), guest.pitch - ticked_.pitch};
+}
+
+MoTechSeatVec MouseLook::smooth(const InputOptions &options, MoTechSeatVec counts,
+                                double share) const {
+    const float keep = static_cast<float>(options.smoothing) / kSmoothingDivisor;
+    const float rest = keep * static_cast<float>(share);
+    return {counts.x * (1 - keep) + smoothed_.x * rest, counts.y * (1 - keep) + smoothed_.y * rest};
+}
+
+void MouseLook::steer(MoTechLook &look, const InputOptions &options, LookInput input,
+                      MoTechTickRate rate) const {
+    const auto zoom = static_cast<double>(view_.zoom);
+    const MoTechLookTune tune = look_tune(options, zoom);
+    const Scale scale = mouse_degrees(options);
+    const double full = kFullSpeedDegreesPerSecond / motech_tick_rate_hz(rate);
+    accepted(motech_look_mouse(&look, &tune, accelerated(options, input.counts.x, scale.x, full),
+                               accelerated(options, input.counts.y, scale.y, full)));
+    accepted(motech_look_turn(&look, &tune, {input.gyro.yaw * zoom, input.gyro.pitch * zoom}));
 }
 
 void MouseLook::turn(const InputOptions &options, LookInput input, MoTechTickRate rate) {
@@ -97,18 +111,30 @@ void MouseLook::turn(const InputOptions &options, LookInput input, MoTechTickRat
         smoothed_ = {};
         ticked_ = live_;
     }
-    const auto zoom = static_cast<double>(view_.zoom);
-    const MoTechLookTune tune = look_tune(options, zoom);
-    follow(tune);
-    const float keep = static_cast<float>(options.smoothing) / kSmoothingDivisor;
-    smoothed_ = {input.counts.x * (1 - keep) + smoothed_.x * keep,
-                 input.counts.y * (1 - keep) + smoothed_.y * keep};
-    const Scale scale = mouse_degrees(options);
-    const double full = kFullSpeedDegreesPerSecond / motech_tick_rate_hz(rate);
-    accepted(motech_look_mouse(&live_, &tune, accelerated(options, smoothed_.x, scale.x, full),
-                               accelerated(options, smoothed_.y, scale.y, full)));
-    accepted(motech_look_turn(&live_, &tune, {input.gyro.yaw * zoom, input.gyro.pitch * zoom}));
+    // No tick turns what the guest turned by itself again.
+    const MoTechLookTune tune = look_tune(options, static_cast<double>(view_.zoom));
+    const MoTechLookAngles guest = beyond();
+    accepted(motech_look_turn(&live_, &tune, guest));
+    accepted(motech_look_turn(&ticked_, &tune, guest));
+    settled_ = false;
+    smoothed_ = smooth(options, input.counts, 1.0);
+    steer(live_, options, {smoothed_, input.gyro}, rate);
     accepted(motech_look_mailbox_publish(box_.get(), &live_));
+}
+
+MoTechLookAngles MouseLook::ahead(const InputOptions &options, LookInput input, MoTechTickRate rate,
+                                  double share) const {
+    MoTechLook shared{};
+    accepted(motech_look_mailbox_read(box_.get(), &shared));
+    if (shared.generation != live_.generation) {
+        return {}; // a view was placed, and the input before it is dropped
+    }
+    const MoTechLookTune tune = look_tune(options, static_cast<double>(view_.zoom));
+    MoTechLook from = live_;
+    accepted(motech_look_turn(&from, &tune, beyond()));
+    MoTechLook to = from;
+    steer(to, options, {smooth(options, input.counts, share), input.gyro}, rate);
+    return {to.turned - from.turned, to.pitch - from.pitch};
 }
 
 LookTurn MouseLook::take() {
@@ -137,15 +163,5 @@ void MouseLook::place(const GuestView &view) {
 
 void MouseLook::cut() {
     place(view_);
-}
-
-MoTechLookRotation MouseLook::late() const {
-    MoTechLook now{};
-    MoTechLookRotation rotation{};
-    accepted(motech_look_mailbox_read(box_.get(), &now));
-    // A view that was placed since the last tick has no picture to turn from.
-    const MoTechLook &from = now.generation == ticked_.generation ? ticked_ : now;
-    accepted(motech_look_rotation(&from, &now, &rotation));
-    return rotation;
 }
 } // namespace binding

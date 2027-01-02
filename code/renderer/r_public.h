@@ -72,11 +72,12 @@ ViewRequest view_request(sys::Size output, const TsOptions &options);
  *  One outside an extra idle present. A host that draws interpolated state reads it for each
  *  present. */
 double interpolation_alpha();
-/** Holds interpolation_alpha at the place of one extra present while it is drawn. The alpha is one
- *  again after it. */
+/** Holds the place of one present while it is drawn: its interpolation_alpha, and the share of the
+ *  running field that has passed. Both are one again after it. */
 class PictureAlpha {
   public:
-    explicit PictureAlpha(double alpha);
+    explicit PictureAlpha(double alpha) : PictureAlpha(sys::PicturePlace{alpha, alpha}) {}
+    explicit PictureAlpha(const sys::PicturePlace &place);
     ~PictureAlpha();
     PictureAlpha(const PictureAlpha &) = delete;
     PictureAlpha &operator=(const PictureAlpha &) = delete;
@@ -84,9 +85,8 @@ class PictureAlpha {
 /** Writes the view (16 floats, row major, the layout the guest look at writes) that something drawn
  *  at a camera tick has in the picture being presented. It lies at interpolation_alpha on the way
  * to the view of the next tick, which the next picture of the guest shows, so nothing jumps there.
- * It stays put before a teleport or a camera cut. The picture on screen is older than the newest
- * tick, so the next view is known as a rule. While it is not, what the mouse turned since the tick
- * stands in for it in a running level. False for a tick the live camera does not keep. */
+ * It stays put before a teleport or a camera cut. In a running level the host then turns it by what
+ * the mouse did since. False for a tick the live camera does not keep. */
 bool interpolated_view(uint64_t tick, float (&out)[sys::kMatrixFloats]);
 /** Turns the Resolution, Display Mode and Sync options into a window request. */
 sys::Display display_request(sys::Size automatic, const TsOptions &options);
@@ -191,8 +191,10 @@ struct Host {
     /** The two cloud layers of the disc, or null when no disc holds them. The layers stay for the
      *  whole run. */
     const sys::CloudPair *(*menu_clouds)() = nullptr;
-    /** The rotation from the view of the last tick to the view of the mouse now. */
-    MoTechLookRotation (*late_look)() = nullptr;
+    /** Turns the view that a picture shows of a camera tick by what the mouse did and that view
+     * does not hold yet. */
+    void (*late_look)(uint64_t tick, const sys::PicturePlace &place,
+                      float (&view)[sys::kMatrixFloats]) = nullptr;
     /** Plays a sound of the menu while the game stands still. */
     void (*menu_sound)(MenuCue) = nullptr;
     /** Says whether the options menu that was asked for waits for the match without the menu of the

@@ -155,6 +155,12 @@ class PlayerMap {
     /** Writes what the mouse and the gyro turn the view by in this tick. Outside of play neither
      *  turns anything. */
     void present_look(const InputOptions &options, bool use_mouse, MoTechTickRate rate);
+    /** What the next present_look would turn the view by for these counts of the mouse and the
+     *  gyro readings so far, in radians. See MouseLook::ahead. */
+    MoTechLookAngles look_ahead(const InputOptions &options, MoTechSeatVec counts,
+                                MoTechTickRate rate, double share) const {
+        return mouse_.ahead(options, {counts, gyro_.waiting()}, rate, share);
+    }
     /** The mouse look, for the simulation and the late picture. */
     MouseLook &look() {
         return mouse_;
@@ -215,6 +221,10 @@ class Pads {
     /** Commits the buttons of one player for the field that is about to read its pad, and writes
      *  them to the guest pad. The simulation calls it once for each player and field. */
     void commit(unsigned player, MoTechTickRate rate);
+    /** What the next commit of a player would turn its view by, in radians, for the counts of the
+     *  mouse that no frame has handled yet. The share is how much of the tick has passed. It
+     *  changes nothing, and it is zero while the mouse turns no view. */
+    MoTechLookAngles look_ahead(unsigned player, MoTechSeatVec counts, double share) const;
     /** The mouse look of a player. */
     MouseLook &look(unsigned player) {
         return players_.at(player).look();
@@ -232,6 +242,7 @@ class Pads {
     std::optional<InputOptions> options_;
     std::optional<Asked> asked_;
     std::array<bool, kInputPlayers> fresh_{};
+    MoTechTickRate rate_{}; /**< The rate of the last commit, none before it. */
     Assignment devices_{};
 };
 /** The one set of guest pads of the process. */

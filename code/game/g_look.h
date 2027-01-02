@@ -6,6 +6,9 @@
 
 /** Turns the view of a player by what its mouse did since the last player tick. */
 void look_turn(GuestCall &call, uint32_t player);
+/** Tells whether the camera of a player looks where its mouse turns it: from its own eyes, with the
+ *  turn in its own hands, for player one in no demo. */
+bool look_leads(const GuestCall &call, uint32_t player);
 /** Tells the host where the view of a player ended up after its tick. */
 void look_settled(const GuestCall &call, uint32_t player);
 /** Tells the host that a player stands at a new start. */

@@ -161,8 +161,8 @@ bool option_available(const OptionsField &field, const TsOptions &next, int vers
     return native ? native_applies(field.member) : desktop_applies(field, next);
 }
 
-/** The interpolation alpha of the picture being presented. */
-std::atomic<double> g_alpha{1.0};
+/** The place of the picture being presented: its interpolation alpha and the share of its field. */
+std::atomic<double> g_alpha{1.0}, g_share{1.0};
 } // namespace
 
 /** Places a frame in an output: the fit, the filter and the brightness. The Render Scale sizes the
@@ -272,24 +272,29 @@ double interpolation_alpha() {
 }
 
 /** See the header: places the picture that is drawn next. */
-PictureAlpha::PictureAlpha(double alpha) {
-    g_alpha.store(alpha, std::memory_order_relaxed);
+PictureAlpha::PictureAlpha(const sys::PicturePlace &place) {
+    g_alpha.store(place.alpha, std::memory_order_relaxed);
+    g_share.store(place.share, std::memory_order_relaxed);
 }
 
-/** See the header: the extra present is over. */
+/** See the header: the present is over. */
 PictureAlpha::~PictureAlpha() {
     g_alpha.store(1.0, std::memory_order_relaxed);
+    g_share.store(1.0, std::memory_order_relaxed);
 }
 
-/** See the header: the way from the view of a tick to the next. */
+/** See the header: the way from the view of a tick to the next, and the mouse since. */
 bool interpolated_view(uint64_t tick, float (&out)[sys::kMatrixFloats]) {
-    const sys::NextView next = sys::live_camera().view_from(tick, interpolation_alpha(), out);
-    const Session &s = session();
-    // A paused level has no next tick either, and there the mouse turns nothing.
-    if (next == sys::NextView::Pending && s.host.late_look && in_gameplay(s)) {
-        sys::turn_view(s.host.late_look().m, out);
+    const sys::PicturePlace place{interpolation_alpha(), g_share.load(std::memory_order_relaxed)};
+    if (sys::live_camera().view_from(tick, place.alpha, out) == sys::NextView::Unknown) {
+        return false;
     }
-    return next != sys::NextView::Unknown;
+    const Session &s = session();
+    // In a paused level the mouse turns nothing.
+    if (s.host.late_look && in_gameplay(s)) {
+        s.host.late_look(tick, place, out);
+    }
+    return true;
 }
 
 namespace {
@@ -416,6 +421,12 @@ void host_pump_input(Session &s, OptionsContext context) {
     ui::pump(context, in_gameplay(s), [&s] { s.engine->pump_input(); });
 }
 
+/** Reads the devices for the picture that is drawn next. The engine takes what they did with the
+ *  next pump. */
+void host_listen(const Session &s) {
+    ui::listen(menu_context(s));
+}
+
 /** Starts a menu session with nothing to reset. */
 void host_menu_begin(Session &) {}
 
@@ -486,6 +497,9 @@ void host_options_ready(Session &s) {
 
 /** Has nothing to tell the options after a restore. */
 void host_options_restored(Session &) {}
+
+/** The activity reports its input with each present, so there is nothing to read before one. */
+void host_listen(const Session &) {}
 
 /** Releases every pad button and stick so a held game input cannot leak into the menu. */
 void host_menu_begin(Session &) {
@@ -842,10 +856,13 @@ void remember_held(Session &s, Frame frame) {
 }
 
 /** The held display with its meshes drawn again for the view of this present, or as it is when
- *  nothing in it moves. */
+ *  nothing in it moves. In a running level the view holds the mouse as it is now. */
 sys::GpuDisplay turned_display(const Session &s) {
     sys::GpuDisplay display = s.held_display;
     if (display.view_tick != 0) {
+        if (in_gameplay(s)) {
+            host_listen(s);
+        }
         (void)gs_gpu_redraw(display, interpolated_view);
     }
     return display;
@@ -874,7 +891,7 @@ void idle_present(uint64_t until_ns) {
             return turn_ns < end_ns ? turn_ns : until_ns;
         },
         [&](double alpha) {
-            const PictureAlpha placed(s.held_again ? 1.0 : alpha);
+            const PictureAlpha placed(sys::PicturePlace{s.held_again ? 1.0 : alpha, alpha});
             (void)render_frame(s, turned_display(s), s.held_size, options, nullptr);
             return sys::monotonic_ns();
         });
@@ -1010,7 +1027,8 @@ void tell_no_cap(Session &s, const TsOptions &options, uint32_t display_mhz) {
 } // namespace
 
 /** Shows a frame: the one loop of every host. It opens the display, opens or runs the menu, holds
- *  the frame cap and presents. It runs inside a tick, so it never pumps the input of the game. */
+ *  the frame cap and presents. It runs inside a tick, so it reads the devices for its picture and
+ *  never pumps the input of the game. */
 void present(Frame frame) {
     if (!frame.valid()) {
         return;
@@ -1044,9 +1062,10 @@ void present(Frame frame) {
         return;
     }
     remember_held(s, frame);
-    // A new frame shows the view of its own tick, so only one that repeats a tick is drawn again.
-    const sys::GpuDisplay shown = s.held_again ? turned_display(s) : frame.display;
-    host_gameplay_input(s, render_frame(s, shown, frame.size, options, nullptr));
+    // A new frame shows the view of its own tick, and one that repeats a tick the view after it.
+    // Both hold the mouse as the extra pictures do, or the view would jump between them.
+    const PictureAlpha placed(sys::PicturePlace{s.held_again ? 1.0 : 0.0, 0.0});
+    host_gameplay_input(s, render_frame(s, turned_display(s), frame.size, options, nullptr));
 }
 
 #ifdef TS_WITH_SDL

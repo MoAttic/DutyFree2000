@@ -3,6 +3,7 @@
 // so every machine of a match turns the same view by the same angle.
 #pragma once
 #include "client/in_look.h"
+#include "sys/sys_interp.h"
 #include <functional>
 #include <optional>
 
@@ -13,7 +14,13 @@ using SeatOf = std::function<std::optional<unsigned>(unsigned player)>;
 void start(SeatOf seat_of);
 /** Takes the hooks away. */
 void stop();
-/** The rotation from the view of the last tick to the view of now, for a picture between two
- *  ticks. It is the view of player one, who holds the mouse. */
-MoTechLookRotation late();
+/** How far a picture may turn past the camera of the guest, in degrees at the normal field of view.
+ *  The guest draws only what its own view sees, so more would show missing rooms at the edge. This
+ *  is what a turn of 180 degrees a second covers in a tick, which the way to the next view shows
+ *  past the drawn one anyway. A scope lets it turn less, in proportion. */
+inline constexpr double kLateLimitDegrees = 3.0;
+/** Turns the view that a picture shows of a camera tick by what the mouse of player one did and the
+ *  view does not hold yet: in the later ticks, in the turn that waits for the guest and in the
+ *  counts that wait for the next tick. Nothing is taken, so the tick still turns all of it. */
+void late(uint64_t tick, const sys::PicturePlace &place, float (&view)[sys::kMatrixFloats]);
 } // namespace dfs::look
