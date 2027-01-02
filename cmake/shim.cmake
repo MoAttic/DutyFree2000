@@ -11,10 +11,12 @@ add_library(dfs_shim STATIC
   shim/boot/game_botplayer.cpp shim/boot/game_look.cpp shim/boot/cast_files.cpp
   shim/boot/game_cast.cpp shim/boot/cast_exit.cpp shim/boot/disc_files.cpp
   shim/boot/game_level.cpp shim/boot/game_demo.cpp shim/boot/game_menu_art.cpp
-  shim/boot/game_open_packs.cpp
+  shim/boot/game_open_packs.cpp shim/boot/game_text.cpp
   shim/iop/cd.cpp
   shim/vu/vif.cpp shim/ee/guest_libc.cpp ${DFS_VU1_SOURCES})
 target_include_directories(dfs_shim PUBLIC shim)
+# The text files are laid over the tables that the extractor names.
+target_include_directories(dfs_shim PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" packaging/native)
 # The GS queue test builds the queue source alone, and the queue names the sys GPU types.
 include_directories("${CMAKE_CURRENT_SOURCE_DIR}/code")
 if(TS_VU1)
@@ -31,6 +33,6 @@ else()
   target_compile_options(dfs_shim PUBLIC -msse4.1)
 endif()
 target_link_libraries(dfs_shim PUBLIC dfs_renderer dfs_game motech_participant motech_rollback motech_physics motech_animation motech_character motech_character_blend motech_session
-                      PRIVATE motech_jolt motech_ozz motech_netudp)
+                      PRIVATE motech_jolt motech_ozz motech_netudp df_elf nlohmann_json::nlohmann_json)
 # Every machine of a match computes the same bits, so no two operations fuse into one.
 set_source_files_properties(shim/boot/game_bodies.cpp shim/boot/game_figure.cpp shim/boot/game_anatomy.cpp shim/boot/game_feet.cpp shim/boot/game_hands.cpp shim/boot/game_level.cpp PROPERTIES COMPILE_OPTIONS -ffp-contract=off)

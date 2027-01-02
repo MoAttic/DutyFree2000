@@ -35,4 +35,9 @@ CdLookup host_file_lookup(const std::filesystem::path &folder, ModSet mods);
  *  release knows. */
 std::string console_region(const std::filesystem::path &program);
 
+/** A file of a pack path from the highest mod that has it, else from the highest layer of the pack,
+ *  or nothing when neither holds it. Throws when a file is there and cannot be read. */
+std::optional<std::vector<uint8_t>> layered_file(const std::optional<PackLayers> &pack,
+                                                 const ModSet &mods, const std::string &path);
+
 } // namespace dfs

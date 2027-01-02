@@ -8,6 +8,7 @@
 #include "boot/game_feet.h"
 #include "boot/game_look.h"
 #include "boot/game_match.h"
+#include "boot/game_text.h"
 #include "client/in_public.h"
 #include "ee/guest_state.h"
 #include "g_joy_input.h"
@@ -368,7 +369,7 @@ std::unique_ptr<match::Match> open_match(const Engine &engine, unsigned mode, ui
     setup.rate = k_tick_rate();
     setup.rules = std::string(game_version()) + "|ragdoll " + engine.get(kRagdollCvar) +
                   "|footik " + engine.get(kFootIkCvar) + "|corpsefade " +
-                  engine.get(kCorpseFadeCvar) + "|cast" + cast::rules();
+                  engine.get(kCorpseFadeCvar) + "|cast" + cast::rules() + "|text" + text::rules();
     if (!sys::save::insert(false, false)) {
         throw std::runtime_error("Cannot take the memory cards out");
     }

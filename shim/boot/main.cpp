@@ -9,6 +9,7 @@
 #include "boot/game_mod.h"
 #include "boot/game_open_packs.h"
 #include "boot/game_sim.h"
+#include "boot/game_text.h"
 #include "client/in_events.h"
 #include "client/in_public.h"
 #include "client/snd_public.h"
@@ -699,6 +700,9 @@ static int boot(const dfs::Launch &args) {
         return 1;
     }
     apply_run_limits(diag);
+    // Before the cast, which copies the language tables with the pointers that stand in them.
+    dfs::text::install(std::filesystem::absolute(args.elf).parent_path(), mods, game_version(),
+                       *elf, ram.bytes());
     dfs::cast::install(dfs::sys::preferences() / dfs::user_dir_name / dfs::kPacksFolder,
                        ram.data());
     dfs_write_text(stderr, "boot: entry 0x%08x version %s romver %s\n", elf->entry(),

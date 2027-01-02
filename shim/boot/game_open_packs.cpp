@@ -112,6 +112,18 @@ sys::Asset open_song(const PackLayers &pack, const ModSet &mods, const std::stri
 }
 } // namespace
 
+std::optional<std::vector<uint8_t>> layered_file(const std::optional<PackLayers> &pack,
+                                                 const ModSet &mods, const std::string &path) {
+    if (auto own = mod_file(mods, path)) {
+        return own;
+    }
+    if (!pack || !pack->resolve(path)) {
+        return std::nullopt;
+    }
+    const std::string text = layer_file(*pack, path);
+    return std::vector<uint8_t>{text.begin(), text.end()};
+}
+
 std::optional<CdVolume> edition_volume(const std::filesystem::path &folder) {
     const auto manifest = read_pack_manifest(folder);
     if (!manifest) {

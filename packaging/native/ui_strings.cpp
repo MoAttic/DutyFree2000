@@ -2,6 +2,7 @@
 #include "ui_strings.h"
 #include "df_elf.h"
 #include "host.h"
+#include "ui_string_tables.h"
 #include <algorithm>
 #include <cstdint>
 #include <format>
@@ -16,20 +17,6 @@ namespace fs = std::filesystem;
 
 namespace {
 
-/** Where the program of an edition keeps the table of one language. */
-struct LanguageTable {
-    std::string_view edition, language;
-    uint32_t address, size;
-};
-
-/** The tables of data/ui_symbols.tsv. */
-constexpr LanguageTable kTables[] = {
-#include "language_tables.inc"
-};
-
-constexpr const char *kFolder = "ui/strings";
-/** The language of an edition without tables. */
-constexpr std::string_view kEnglish = "english";
 constexpr uint32_t kPointerBytes = 4;
 constexpr uint8_t kAsciiEnd = 0x80, kContinuation = 0x80, kLowBits = 0x3f, kTwoByteLead = 0xc0;
 constexpr int kContinuationBits = 6;
@@ -51,19 +38,19 @@ std::string utf8(std::string_view text) {
 }
 
 fs::path file_of(const fs::path &folder, std::string_view language) {
-    return folder / kFolder / (std::string(language) + ".json");
+    return folder / kTextFolder / (std::string(language) + ".json");
 }
 
 /** The languages that an edition has a file for. */
 std::vector<std::string_view> languages_of(std::string_view edition) {
     std::vector<std::string_view> languages;
-    for (const auto &table : kTables) {
+    for (const auto &table : kLanguageTables) {
         if (table.edition == edition) {
             languages.push_back(table.language);
         }
     }
     if (languages.empty()) {
-        languages.push_back(kEnglish);
+        languages.push_back(kUntabledLanguage);
     }
     return languages;
 }
@@ -98,10 +85,10 @@ nlohmann::json data_texts(const df::Elf &elf) {
 
 /** The texts of one language of an edition. */
 nlohmann::json texts_of(const df::Elf &elf, std::string_view edition, std::string_view language) {
-    const auto *table = std::ranges::find_if(kTables, [&](const LanguageTable &one) {
+    const auto *table = std::ranges::find_if(kLanguageTables, [&](const LanguageTable &one) {
         return one.edition == edition && one.language == language;
     });
-    return table == std::end(kTables) ? data_texts(elf) : table_texts(elf, *table);
+    return table == std::end(kLanguageTables) ? data_texts(elf) : table_texts(elf, *table);
 }
 
 } // namespace
@@ -115,7 +102,7 @@ void write_ui_strings(const fs::path &folder, std::string_view edition, std::str
         return;
     }
     const df::Elf elf = read_program(folder / program);
-    df::host::make_dirs(folder / kFolder);
+    df::host::make_dirs(folder / kTextFolder);
     for (const std::string_view language : missing) {
         const nlohmann::json file = {{"language", language},
                                      {"strings", texts_of(elf, edition, language)}};
