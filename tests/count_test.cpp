@@ -28,9 +28,8 @@ df::ElfSymbol symbol(const char *name, uint32_t value, uint32_t size, uint8_t ty
 }
 
 const std::vector<df::ElfSymbol> kSymbols = {
-    symbol("two", 0x200010, 8),     symbol("one", 0x200000, 16),
-    symbol("alias", 0x200000, 16),  symbol("more", 0x200020, 4),
-    symbol("table", 0x200030, 4, 1), symbol("hidden", 0x200100, 4),
+    symbol("two", 0x200010, 8),   symbol("one", 0x200000, 16),     symbol("alias", 0x200000, 16),
+    symbol("more", 0x200020, 4),  symbol("table", 0x200030, 4, 1), symbol("hidden", 0x200100, 4),
     symbol("three", 0x200200, 32)};
 
 void the_functions_of_game_units_are_counted() {
@@ -56,12 +55,10 @@ template <typename F> bool throws(F run) {
 
 void another_program_is_refused() {
     CHECK(throws([] { (void)df::unit_functions({}, kUnits, kManifest); }));
-    CHECK(throws([] {
-        (void)df::unit_functions({symbol("one", 0x200000, 16)}, kUnits, kManifest);
-    }));
-    CHECK(throws([] {
-        (void)df::oracle_list(df::unit_functions(kSymbols, kUnits, kManifest), "c.c");
-    }));
+    CHECK(
+        throws([] { (void)df::unit_functions({symbol("one", 0x200000, 16)}, kUnits, kManifest); }));
+    CHECK(throws(
+        [] { (void)df::oracle_list(df::unit_functions(kSymbols, kUnits, kManifest), "c.c"); }));
 }
 } // namespace
 
