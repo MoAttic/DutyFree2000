@@ -139,7 +139,7 @@ uint32_t seek_entry(GuestCall &c, uint32_t name) {
         return last;
     }
     char key[kPackNameLetters] = {};
-    std::memcpy(key, text.data(), std::min<size_t>(text.size(), kPackNameLetters));
+    text.copy(key, kPackNameLetters);
     const auto packs = static_cast<uint32_t>(std::max(0, c.sword(g.numpackfiles)));
     for (uint32_t i = 0; i < packs; ++i) {
         const uint32_t pack = c.word(g.packfiles + i * kWordBytes);
