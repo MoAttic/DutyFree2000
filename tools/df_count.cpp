@@ -43,8 +43,29 @@ std::vector<std::vector<std::string>> rows_of(std::string_view text, size_t colu
     return rows;
 }
 
+/** The address that a hexadecimal field names. */
 uint32_t address_of(const std::string &text) {
     return static_cast<uint32_t>(std::stoul(text, nullptr, kHex));
+}
+
+/** The function symbol at each start address. */
+using Starts = std::map<uint32_t, const ElfSymbol *>;
+/** The manifest status of each listed address. */
+using Listed = std::map<uint32_t, std::string>;
+
+/** Adds the functions inside the unit of the row. Returns how many the manifest lists. */
+size_t add_unit_functions(const std::vector<std::string> &row, const Starts &starts,
+                          const Listed &listed, std::vector<UnitFunction> &found) {
+    size_t matched = 0;
+    const uint32_t end = address_of(row[kUnitEnd]);
+    for (auto at = starts.lower_bound(address_of(row[kUnitStart]));
+         at != starts.end() && at->first < end; ++at) {
+        const auto status = listed.find(at->first);
+        matched += status != listed.end();
+        found.push_back({at->first, at->second->size, at->second->name, row[kUnitName],
+                         status == listed.end() ? std::string() : status->second});
+    }
+    return matched;
 }
 
 } // namespace
@@ -52,13 +73,13 @@ uint32_t address_of(const std::string &text) {
 std::vector<UnitFunction> unit_functions(const std::vector<ElfSymbol> &symbols,
                                          std::string_view units, std::string_view manifest) {
     // Several symbols may stand on one address. The first name stays.
-    std::map<uint32_t, const ElfSymbol *> starts;
+    Starts starts;
     for (const auto &symbol : symbols) {
         if (symbol.type == kFunctionSymbol && !symbol.name.empty()) {
             starts.try_emplace(symbol.value, &symbol);
         }
     }
-    std::map<uint32_t, std::string> listed;
+    Listed listed;
     for (const auto &row : rows_of(manifest, kManifestColumns, "symbol")) {
         listed.emplace(address_of(row[kManifestAddress]), row.back());
     }
@@ -68,14 +89,7 @@ std::vector<UnitFunction> unit_functions(const std::vector<ElfSymbol> &symbols,
         if (row[kUnitSide] != "game" || row[kUnitStart].empty() || row[kUnitEnd].empty()) {
             continue;
         }
-        const uint32_t end = address_of(row[kUnitEnd]);
-        for (auto at = starts.lower_bound(address_of(row[kUnitStart]));
-             at != starts.end() && at->first < end; ++at) {
-            const auto status = listed.find(at->first);
-            matched += status != listed.end();
-            found.push_back({at->first, at->second->size, at->second->name, row[kUnitName],
-                             status == listed.end() ? std::string() : status->second});
-        }
+        matched += add_unit_functions(row, starts, listed, found);
     }
     if (found.empty()) {
         throw std::runtime_error("the program has no function symbol in a game unit");

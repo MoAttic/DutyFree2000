@@ -279,9 +279,8 @@ std::string symbol_source(const std::vector<std::string> &versions,
             }
             out << e.addrs[i];
         }
-        out << "}, "
-            << (e.status == kStatusMapped ? "nullptr" : "invoke<&Call::" + e.name + ">") << ", "
-            << (e.status == kStatusHost ? "true" : "false") << "},\n";
+        out << "}, " << (e.status == kStatusMapped ? "nullptr" : "invoke<&Call::" + e.name + ">")
+            << ", " << std::boolalpha << (e.status == kStatusHost) << "},\n";
     }
     out << "}};\n";
     return out.str();

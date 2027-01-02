@@ -15,6 +15,7 @@ constexpr int kV0 = 2, kV1 = 3, kFirstArg = 4, kArgCount = 8, kStackPointer = 29
 constexpr int kFirstFloatArg = 12, kFloatArgCount = 8;
 /** The letters of 0x and eight hex digits. */
 constexpr size_t kAddressLetters = 10;
+constexpr int kAddressBase = 16;
 /** The bytes compared at once. A run of equal bytes this long costs one comparison. */
 constexpr uint32_t kCompareBytes = 4096;
 constexpr uint64_t kHashStart = 0xcbf29ce484222325ull;
@@ -58,7 +59,8 @@ struct Changes {
             }
             for (uint32_t i = at; i < end; ++i) {
                 const uint32_t address = base + i;
-                if (before[i] == after[i] || (address >= skip && address < skip_end)) {
+                const bool skipped = address >= skip && address < skip_end;
+                if (before[i] == after[i] || skipped) {
                     continue;
                 }
                 ++bytes;
@@ -69,6 +71,7 @@ struct Changes {
     }
 };
 
+/** The record file, the recorded functions and the calls that are open. */
 struct Oracle {
     std::unique_ptr<std::FILE, int (*)(std::FILE *)> record{nullptr, std::fclose};
     std::map<uint32_t, Target> targets;
@@ -84,6 +87,7 @@ void run(const Target &target, uint8_t *ram, R5900Context *ctx, PS2Runtime *runt
     (target.native ? target.native : game_body_runner())(ram, ctx, runtime);
 }
 
+/** The 32 bits that hold a float. */
 uint32_t float_bits(float value) {
     uint32_t bits = 0;
     std::memcpy(&bits, &value, sizeof bits);
@@ -101,8 +105,8 @@ void record_call(uint8_t *ram, R5900Context *ctx, PS2Runtime *runtime) {
     }
     ++target.calls;
     const uint64_t number = ++g_oracle.calls;
-    auto before = g_oracle.spare.empty() ? std::make_unique<Before>()
-                                         : std::move(g_oracle.spare.back());
+    auto before =
+        g_oracle.spare.empty() ? std::make_unique<Before>() : std::move(g_oracle.spare.back());
     if (!g_oracle.spare.empty()) {
         g_oracle.spare.pop_back();
     }
@@ -154,7 +158,7 @@ std::pair<uint32_t, std::string> parse_function(std::string_view line) {
                         line[kAddressLetters] == '\t';
     const char *end = line.data() + kAddressLetters;
     const bool read =
-        shaped && std::from_chars(line.data() + 2, end, address, 16).ptr == end;
+        shaped && std::from_chars(line.data() + 2, end, address, kAddressBase).ptr == end;
     if (!read) {
         throw std::runtime_error("bad oracle function line: " + std::string(line));
     }
@@ -162,8 +166,7 @@ std::pair<uint32_t, std::string> parse_function(std::string_view line) {
 }
 } // namespace
 
-void game_oracle_start(std::string_view functions, std::FILE *record,
-                       uint32_t calls_per_function) {
+void game_oracle_start(std::string_view functions, std::FILE *record, uint32_t calls_per_function) {
     game_oracle_stop();
     g_oracle.record.reset(record);
     g_oracle.calls_per_function = calls_per_function;

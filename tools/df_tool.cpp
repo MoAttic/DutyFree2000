@@ -38,6 +38,8 @@ constexpr const char *kImageFlag = "--image";
 constexpr const char *kUnitsFlag = "--units";
 constexpr const char *kRootFlag = "--root";
 constexpr const char *kUnitFlag = "--unit";
+/** The folder of the repository that holds the data files. */
+constexpr const char *kDataFolder = "data";
 
 constexpr const char *kChangelogFileFlag = "--changelog-file";
 constexpr const char *kRulesFlag = "--rules";
@@ -122,7 +124,7 @@ int cmd_setup(const std::vector<std::string> &args) {
     if (auto value = parsed.last(kDiscOutFlag)) {
         disc_out = fs::path(*value);
     }
-    fs::path data_dir = path_flag(parsed, kDataDirFlag, default_repo_root() / "data");
+    fs::path data_dir = path_flag(parsed, kDataDirFlag, default_repo_root() / kDataFolder);
     df::run_setup(parsed.pos[0], parsed.pos[1], parsed.last(kVersionFlag), disc_out, data_dir);
     return 0;
 }
@@ -174,7 +176,7 @@ int cmd_extract_ui(const std::vector<std::string> &args) {
         std::cerr << "usage: df_tool extract-ui [--version V] <disc> <archive.tsui>\n";
         return kExitUsage;
     }
-    fs::path data_dir = path_flag(parsed, kDataDirFlag, default_repo_root() / "data");
+    fs::path data_dir = path_flag(parsed, kDataDirFlag, default_repo_root() / kDataFolder);
     size_t count =
         df::write_ui_archive(parsed.pos[0], parsed.pos[1], parsed.last(kVersionFlag), data_dir);
     std::cout << "Extracted " << count << " UI archive records\n";
@@ -209,10 +211,10 @@ int cmd_count_functions(const std::vector<std::string> &args) {
         std::cerr << "usage: df_tool count-functions [--unit path] <us-2.0 elf>\n";
         return kExitUsage;
     }
-    fs::path data_dir = path_flag(parsed, kDataDirFlag, default_repo_root() / "data");
-    const auto functions = df::unit_functions(df::Elf(df::read_bytes(parsed.pos[0])).symbols(),
-                                              read_file(data_dir / "units.tsv"),
-                                              read_file(data_dir / "promoted.tsv"));
+    fs::path data_dir = path_flag(parsed, kDataDirFlag, default_repo_root() / kDataFolder);
+    const auto functions =
+        df::unit_functions(df::Elf(df::read_bytes(parsed.pos[0])).symbols(),
+                           read_file(data_dir / "units.tsv"), read_file(data_dir / "promoted.tsv"));
     const auto unit = parsed.last(kUnitFlag);
     std::cout << (unit ? df::oracle_list(functions, *unit)
                        : df::count_report(df::count_units(functions)));
