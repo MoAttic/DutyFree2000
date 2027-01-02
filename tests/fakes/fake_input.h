@@ -17,6 +17,7 @@ struct FakeInput {
     std::vector<dfs::sys::PadInfo> infos;
     bool mouse_captured = false;
     bool cursor_shown = false;
+    bool text_input = false;
     bool queue_broken = false;
     std::vector<std::string> rumbles;
     /** The gamepads whose sensors run, and how often one was started or stopped. */

@@ -152,6 +152,9 @@ void window_key_and_mouse_events_are_mapped() {
     CHECK(translated(of(SDL_EVENT_WINDOW_MOUSE_LEAVE)).type == EventType::Leave);
     CHECK(translated(of(SDL_EVENT_WINDOW_RESIZED)).type == EventType::Resize);
     CHECK(translated(of(SDL_EVENT_USER)).type == EventType::Other);
+    SDL_Event typed = of(SDL_EVENT_TEXT_INPUT);
+    typed.text.text = "ab";
+    CHECK(translated(typed).type == EventType::Text && translated(typed).text == "ab");
     SDL_Event key = of(SDL_EVENT_KEY_DOWN);
     key.key.scancode = SDL_SCANCODE_W;
     key.key.repeat = true;

@@ -417,6 +417,9 @@ sys::OverlayFrame build_overlay(OptionsMenu *menu, const OverlayRequest &request
         g_counter.reset();
         break;
     }
+    if (!shown && request.console != nullptr) {
+        MenuRenderer{sink}.console(request.console, request.size, request.safe_percent);
+    }
     return sink.compose();
 }
 } // namespace dfs::renderer

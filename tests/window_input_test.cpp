@@ -10,6 +10,7 @@
 #include "menu_art_fake.h"
 #include "sys/sys_public.h"
 #include "ui/ui_public.h"
+#include <memory>
 #include <set>
 #include <string>
 #include <tuple>
@@ -255,7 +256,7 @@ void a_turned_picture_turns_the_menu_pointer() {
     const auto tab_after_click = [](uint32_t turns, std::pair<int, int> at) {
         Settings settings;
         OptionsMenu menu(settings);
-        dfs::ui::attach(menu, settings);
+        dfs::ui::attach(menu, settings, nullptr);
         dfs::sys::set_screen_turns(turns);
         menu.open(OptionsContext::Pause);
         push(EventType::Focus);
@@ -561,6 +562,101 @@ void prompts_rumble_and_a_broken_queue(OptionsMenu &menu) {
     dfs::ui::wait(OptionsContext::Pause);
     CHECK(!menu.open());
 }
+/** One host poll whose engine side is the console alone, which hears every input first. */
+void console_poll(MoTechConsole *console) {
+    dfs::ui::pump(OptionsContext::Unavailable, true, [console] {
+        const MoTechInputApi &input = host_input().api();
+        MoTechInputEvent event;
+        while (input.poll(input.self, &event)) {
+            if (!motech_console_handle_input(console, &event)) {
+                binding::pads().handle(event);
+            }
+        }
+    });
+    field();
+}
+
+void type(const char *text) {
+    Event e;
+    e.type = EventType::Text;
+    e.text = text;
+    g_host.events.push_back(e);
+}
+
+void an_open_console_takes_the_keys() {
+    constexpr int kW = 26, kPageUp = 75;
+    const std::unique_ptr<MoTechCvarRegistry, decltype(&motech_cvar_registry_destroy)> cvars(
+        motech_cvar_registry_create(), motech_cvar_registry_destroy);
+    const std::unique_ptr<MoTechConsole, decltype(&motech_console_destroy)> console(
+        motech_console_create(cvars.get()), motech_console_destroy);
+    MoTechConsole *shown = console.get();
+    motech_console_set_toggle_source(shown, binding::source_of(binding::Grave));
+    Settings settings;
+    settings.value.console_key = binding::Grave;
+    OptionsMenu menu(settings);
+    dfs::ui::attach(menu, settings, shown);
+    g_host.events.clear();
+    push(EventType::Focus);
+    key_down(kW);
+    console_poll(shown);
+    CHECK(pad_input(0).axes[3] == 0 && !g_host.text_input);
+    key_down(binding::Grave);
+    console_poll(shown);
+    CHECK(motech_console_is_open(shown) && g_host.text_input);
+    // The key that was held lets go of the guest, and a repeat of the console key keeps it open.
+    Event repeat;
+    repeat.type = EventType::KeyDown;
+    repeat.code = binding::Grave;
+    repeat.repeat = true;
+    g_host.events.push_back(repeat);
+    console_poll(shown);
+    console_poll(shown);
+    CHECK(motech_console_is_open(shown) && pad_suppressed() && !g_host.mouse_captured);
+    key_up(binding::Grave);
+    key_up(kW);
+    type("echo h\xc3\xa9i");
+    press(binding::Enter);
+    type("dra");
+    press(binding::Up);
+    console_poll(shown);
+    CHECK(motech_console_log_count(shown) == 2 && motech_console_log_is_command(shown, 0));
+    CHECK(std::string(motech_console_log_line(shown, 1)) == "hi");
+    CHECK(std::string(motech_console_input_line(shown)) == "echo hi");
+    press(binding::Down);
+    console_poll(shown);
+    CHECK(std::string(motech_console_input_line(shown)) == "dra");
+    // PageUp and the wheel leave the newest line, and a submit returns to it.
+    press(kPageUp);
+    console_poll(shown);
+    CHECK(motech_console_scroll_offset(shown) == 1);
+    Event wheel;
+    wheel.type = EventType::Wheel;
+    wheel.dy = -1;
+    g_host.events.push_back(wheel);
+    console_poll(shown);
+    CHECK(motech_console_scroll_offset(shown) == 0);
+    wheel.dy = 1;
+    g_host.events.push_back(wheel);
+    press(binding::Enter);
+    console_poll(shown);
+    CHECK(motech_console_scroll_offset(shown) == 0 && !menu.open());
+    // Escape stays with the console, and the console key closes it.
+    press(binding::Esc);
+    console_poll(shown);
+    CHECK(!menu.open() && motech_console_is_open(shown));
+    press(binding::Grave);
+    console_poll(shown);
+    CHECK(!motech_console_is_open(shown) && !g_host.text_input);
+    console_poll(shown);
+    CHECK(!pad_suppressed() && pad_input(0).axes[3] == 128);
+    // A menu that opens takes the devices from the console.
+    motech_console_set_open(shown, true);
+    menu.open(OptionsContext::Pause);
+    console_poll(shown);
+    CHECK(!motech_console_is_open(shown));
+    menu.close();
+    dfs::ui::attach(menu, settings, nullptr);
+}
 } // namespace
 
 int main() {
@@ -572,7 +668,7 @@ int main() {
     clicks_shorter_than_a_field_reach_one_field();
     Settings settings;
     OptionsMenu menu(settings);
-    dfs::ui::attach(menu, settings);
+    dfs::ui::attach(menu, settings, nullptr);
     a_screen_outside_a_level_keeps_the_mouse_free();
     a_guest_menu_takes_the_keys_without_the_mouse();
     the_menu_owns_the_devices(menu, settings);
@@ -584,5 +680,6 @@ int main() {
     prompts_rumble_and_a_broken_queue(menu);
     g_host.queue_broken = false;
     a_turned_picture_turns_the_menu_pointer();
+    an_open_console_takes_the_keys();
     return test_finish();
 }

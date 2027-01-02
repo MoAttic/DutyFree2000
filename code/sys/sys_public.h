@@ -261,7 +261,9 @@ enum class EventType {
     /** A finger on a touch screen. The support screen alone takes it, and no other menu does. */
     TouchDown,
     TouchUp,
-    TouchCancel
+    TouchCancel,
+    /** Typed text, which arrives only while text_input is on. */
+    Text
 };
 /** One event with the fields its type uses and zero in the rest. */
 struct Event {
@@ -271,6 +273,7 @@ struct Event {
     float dx{}, dy{};
     bool repeat{};
     MoTechSensorEvent reading{}; /**< One reading of a motion sensor. */
+    std::string text{};          /**< The UTF-8 text of a Text event. */
 };
 /** Takes the next event. With wait, an idle menu returns a Timeout event after one guest field so
  *  it redraws on the same cadence as the Android menu. False means the event queue failed. */
@@ -279,6 +282,8 @@ struct Event {
 void cursor(bool visible);
 /** Captures the mouse for look input or releases it. */
 void relative_mouse(bool enabled);
+/** Starts or stops the Text events of typed characters. Throws when the host refuses. */
+void text_input(bool enabled);
 /** What the menus show about one connected gamepad. */
 struct PadInfo {
     int id;

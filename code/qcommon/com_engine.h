@@ -61,9 +61,13 @@ class Engine {
     /** Says that a renderer draws the console. Without one the console key stays off and goes to
      * the game, since a console that nobody sees would swallow every input. */
     void register_console_renderer();
+    /** The console, for the view that edits and draws it. It lives as long as the engine. */
+    MoTechConsole *console() const {
+        return motech_engine_console(engine_);
+    }
     /** True while the console is open. */
     bool console_open() const {
-        return motech_console_is_open(motech_engine_console(engine_));
+        return motech_console_is_open(console());
     }
     /** Hands every pending event of the Input plugin to the console binds, and the rest to the game
      *  at the top of the next tick. Call it between two ticks, since the engine drops what arrives

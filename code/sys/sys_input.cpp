@@ -113,6 +113,11 @@ bool translate_window(const SDL_Event &event, Event &out) {
 
 /** Maps the keyboard events, and false when the event is not one of them. */
 bool translate_keyboard(const SDL_Event &event, Event &out) {
+    if (event.type == SDL_EVENT_TEXT_INPUT) {
+        out.type = EventType::Text;
+        out.text = event.text.text;
+        return true;
+    }
     if (event.type != SDL_EVENT_KEY_DOWN && event.type != SDL_EVENT_KEY_UP) {
         return false;
     }

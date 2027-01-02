@@ -190,6 +190,16 @@ void relative_mouse(bool enabled) {
     }
 }
 
+/** Starts or stops text input on the window, when it is not already so. */
+void text_input(bool enabled) {
+    if (g_win == nullptr || SDL_TextInputActive(g_win) == enabled) {
+        return;
+    }
+    if (!(enabled ? SDL_StartTextInput(g_win) : SDL_StopTextInput(g_win))) {
+        throw std::runtime_error(SDL_GetError());
+    }
+}
+
 bool window_open() {
     return g_win != nullptr;
 }

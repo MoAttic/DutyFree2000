@@ -24,6 +24,7 @@ constexpr const char *kKeyboardDeviceName = "Keyboard";
 
 OptionsMenu *g_menu = nullptr;
 OptionsSettings *g_store = nullptr;
+MoTechConsole *g_console = nullptr;
 MenuPointer g_pointer;
 MenuDevices g_prompt_devices;
 MoTechPointerPoint g_pointer_position{};
@@ -163,13 +164,26 @@ void sync_cursor() {
     sys::cursor(g_pointer.visible() && own_cursor() == nullptr);
 }
 
-/** True while the game captures the mouse: the window has the focus and no menu of the host or the
- *  guest shows. */
+/** True while the console is open. */
+bool console_up() {
+    return g_console != nullptr && motech_console_is_open(g_console);
+}
+
+/** Closes the console for a screen that takes the devices. */
+void close_console() {
+    if (console_up()) {
+        motech_console_set_open(g_console, false);
+        sys::text_input(false);
+    }
+}
+
+/** True while the game captures the mouse: the window has the focus, the console is closed and no
+ *  menu of the host or the guest shows. */
 bool gameplay_mouse(OptionsContext context) {
     const MoTechCaptureInput facts{true,
                                    g_menu_focused,
                                    g_menu != nullptr && g_menu->open(),
-                                   false,
+                                   console_up(),
                                    context != OptionsContext::Unavailable,
                                    false};
     return motech_look_capture_decide(&facts).capture_relative;
@@ -208,7 +222,10 @@ int pointer_binding_code(const sys::Event &event) {
 void report_to_game(const sys::Event &event, OptionsContext context) {
     HostInput &input = host_input();
     const bool keyed = event.type == KeyDown || event.type == KeyUp;
-    if (g_menu_focused && keyed) {
+    // A held console key must not toggle again once its first press is forgotten.
+    const bool held_toggle =
+        event.repeat && g_store != nullptr && event.code == g_store->effective().console_key;
+    if (g_menu_focused && keyed && !held_toggle) {
         input.key(event.code, event.type == KeyDown);
     }
     if (!gameplay_mouse(context)) {
@@ -367,6 +384,13 @@ bool menu_event(const sys::Event &event) {
     return step_menu(event, layout, input.key);
 }
 
+/** True for an event that an open console keeps from the menu. */
+bool console_takes(const sys::Event &event) {
+    constexpr std::array kTaken{KeyDown,   KeyUp,   Text,   Wheel, Motion,
+                                MouseDown, MouseUp, Button, Axis};
+    return std::ranges::find(kTaken, event.type) != kTaken.end();
+}
+
 /** Takes one host event. True when the menu owned it. */
 bool process_event(const sys::Event &event, OptionsContext context) {
     if (event.type == Sensor) {
@@ -376,6 +400,15 @@ bool process_event(const sys::Event &event, OptionsContext context) {
     track_focus(event);
     if (event.type == Devices) {
         update_devices();
+    }
+    if (g_menu != nullptr && g_menu->open()) {
+        close_console();
+    }
+    if (console_up() && console_takes(event)) {
+        console_input(g_console, event, g_store->effective().console_key);
+        // The engine still hears the keys, since the console key closes it there.
+        report_to_game(event, context);
+        return false;
     }
     const bool owned = menu_event(event);
     if (!owned) {
@@ -507,11 +540,22 @@ void write_pads(OptionsContext context, bool playing, const std::function<void()
     if (pads.bind(options, devices)) {
         input.replay();
     }
+    const bool was_up = console_up();
     send_gamepads();
     pads.begin_frame();
     drain();
     read_sensors(pads);
-    pads.present_later(options, use_mouse);
+    if (!console_up()) {
+        pads.present_later(options, use_mouse);
+    } else {
+        if (!was_up) {
+            // The console eats every release from here on, so nothing stays held for the game.
+            input.mute(read_gamepads());
+            pads.release();
+            (void)pads.bind(options, devices);
+        }
+        pad_host_suppress(true);
+    }
     input.end_frame();
 }
 
@@ -539,10 +583,12 @@ void guest_rumble(unsigned player, uint8_t small, uint8_t large) {
 void pump(OptionsContext context, bool playing, const std::function<void()> &drain) {
     const bool menu_up = g_menu != nullptr && g_menu->open();
     if (take_events(context) || menu_up) {
+        close_console();
         hold_pads();
     } else {
         write_pads(context, playing, drain);
     }
+    sys::text_input(console_up());
 }
 
 void listen(OptionsContext context) {
@@ -614,6 +660,7 @@ static void support_event(SupportScreen &screen, const sys::Event &event) {
 }
 
 void wait(SupportScreen &screen) {
+    close_console();
     sys::Event event;
     if (!sys::next_event(event, true)) {
         screen.dismiss();
@@ -644,9 +691,10 @@ std::optional<DrawnCursor> cursor(const MenuLayout &layout) {
     return at && sheet != nullptr ? std::optional(DrawnCursor{*at, sheet}) : std::nullopt;
 }
 
-void attach(OptionsMenu &menu, OptionsSettings &store) {
+void attach(OptionsMenu &menu, OptionsSettings &store, MoTechConsole *console) {
     g_menu = &menu;
     g_store = &store;
+    g_console = console;
     g_menu->vibrate = [](int device, int power) -> std::string {
         const uint16_t amplitude = vibrate_amplitude(power);
         if (!sys::rumble(device, amplitude, amplitude)) {

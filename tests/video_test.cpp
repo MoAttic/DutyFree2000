@@ -28,6 +28,7 @@ struct FakeSdl {
     int width = 0, height = 0;
     int swap_interval = 1;
     bool relative = false;
+    bool typing = false;
     std::thread::id context_thread, interval_thread;
     SDL_CleanupPropertyCallback cleanup = nullptr;
     void *cleanup_value = nullptr;
@@ -165,6 +166,17 @@ SDL_WindowFlags SDL_GetWindowFlags(SDL_Window *) {
 const SDL_DisplayMode *SDL_GetWindowFullscreenMode(SDL_Window *) {
     return nullptr;
 }
+bool SDL_TextInputActive(SDL_Window *) {
+    return g_sdl.typing;
+}
+bool SDL_StartTextInput(SDL_Window *) {
+    g_sdl.typing = true;
+    return true;
+}
+bool SDL_StopTextInput(SDL_Window *) {
+    g_sdl.typing = false;
+    return true;
+}
 bool SDL_GetWindowRelativeMouseMode(SDL_Window *) {
     return g_sdl.relative;
 }
@@ -273,6 +285,10 @@ void the_window_falls_back_to_es_and_hands_the_context_over() {
           g_sdl.context_thread != std::this_thread::get_id());
     sys::relative_mouse(true);
     CHECK(g_sdl.relative);
+    sys::text_input(true);
+    CHECK(g_sdl.typing);
+    sys::text_input(false);
+    CHECK(!g_sdl.typing);
 }
 
 void display_modes_are_applied_and_restored() {

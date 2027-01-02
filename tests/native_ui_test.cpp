@@ -21,6 +21,7 @@
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -715,6 +716,33 @@ static void build_overlay_follows_the_screen() {
     registry_clear();
 }
 
+/** An open console is drawn over an empty frame, and tells the log how much of it shows. */
+static void console_is_drawn() {
+    registry_clear();
+    MoTechCvarRegistry *cvars = motech_cvar_registry_create();
+    MoTechConsole *console = motech_console_create(cvars);
+    OverlayRequest request{false, true, {640, 480}, MOTECH_PROMPT_KEYBOARD, std::nullopt, 0};
+    request.console = console;
+    assert(build_overlay(nullptr, request).empty());
+    motech_console_set_open(console, true);
+    assert(!build_overlay(nullptr, request).empty());
+    const std::string wide(200, 'w');
+    for (int i = 0; i < 40; ++i)
+        motech_console_print(console, i % 2 == 0 ? wide.c_str() : "one\ntwo three");
+    motech_console_input_text(console, wide.c_str());
+    build_overlay(nullptr, request);
+    // A page moves by the lines on screen, and scrolling stops where the oldest lines fill it.
+    motech_console_scroll_pages(console, 1);
+    const size_t page = motech_console_scroll_offset(console);
+    assert(page > 0 && page < 20);
+    motech_console_scroll(console, 1000);
+    assert(motech_console_scroll_offset(console) < 40);
+    assert(!build_overlay(nullptr, request).empty());
+    motech_console_destroy(console);
+    motech_cvar_registry_destroy(cvars);
+    registry_clear();
+}
+
 int main(int argc, char **argv) {
     test_begin();
     use_fake_art();
@@ -735,6 +763,7 @@ int main(int argc, char **argv) {
     cases.run("overlay_carries_meshes", overlay_carries_meshes);
     cases.run("gpu_overlay_submission", gpu_overlay_submission);
     cases.run("build_overlay_follows_the_screen", build_overlay_follows_the_screen);
+    cases.run("console_is_drawn", console_is_drawn);
     // A canvas of a million pixels does not fit the budget of a unit test.
     cases.run_heavy("hud_is_sharp", hud_is_sharp);
     cases.run_heavy("overlay_is_drawn", overlay_is_drawn);

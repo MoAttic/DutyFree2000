@@ -75,11 +75,12 @@ struct OverlayRequest {
     uint64_t presented; /**< Displays the presenter has swapped, which the counter measures. */
     float safe_percent = 0.0f;              /**< The HUD safe zone of the player. */
     const SupportScreen *support = nullptr; /**< The support screen while it is up. */
+    MoTechConsole *console = nullptr; /**< The console, drawn while open and no screen is up. */
 };
 
 /** Builds the overlay for this frame: the support screen while it is up, else the options menu
  *  when it is open, else the frame counter
- *  during gameplay, else an empty frame. Draws older than two calls are released, so storage
- * follows what is on screen. */
+ *  during gameplay, else an empty frame. An open console lies over the counter or the empty frame.
+ *  Draws older than two calls are released, so storage follows what is on screen. */
 sys::OverlayFrame build_overlay(OptionsMenu *menu, const OverlayRequest &request);
 } // namespace dfs::renderer

@@ -8,6 +8,10 @@
 #include "ui_support.h"
 #include <span>
 
+extern "C" {
+#include <motech/console.h>
+}
+
 namespace dfs::ui {
 /**
  * Takes what the menu and the HUD draw: ordered rectangles in the pixels of the output, with no
@@ -61,12 +65,21 @@ struct MenuRenderer {
               const std::optional<DrawnCursor> &cursor);
     /** Draws the support screen where its swipe stands, over whatever lies behind. */
     void draw_support(const SupportScreen &screen, const MenuLayout &layout);
+    /** Draws an open console over the top of the output and tells it how much of its log shows. A
+     *  closed console draws nothing. */
+    void console(MoTechConsole *shown, dfs::sys::Size viewport, float safe_percent);
 };
+
+/** Hands a typed, key or wheel event to an open console: text and the editing keys to its line, Up
+ *  and Down to its history, PageUp, PageDown and the wheel to its scrollback. The key of the toggle
+ *  edits nothing. */
+void console_input(MoTechConsole *console, const dfs::sys::Event &event, int toggle);
 
 #ifdef TS_WITH_SDL
 namespace dfs::ui {
-/** Binds the menu and its settings store to the host input. */
-void attach(OptionsMenu &menu, OptionsSettings &store);
+/** Binds the menu, its settings store and the console to the host input. While the console is open
+ *  it takes the keys and the pointer, and the guest reads nothing. */
+void attach(OptionsMenu &menu, OptionsSettings &store, MoTechConsole *console);
 /** Drains the host events without waiting. What the menu leaves goes to the Input plugin, drain
  *  makes the engine keep it for the next tick, and that tick writes the guest pads. The mouse is
  *  captured only while playing says a level runs unpaused. */

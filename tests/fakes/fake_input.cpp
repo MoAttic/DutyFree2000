@@ -60,6 +60,9 @@ void cursor(bool visible) {
 void relative_mouse(bool enabled) {
     g_host.mouse_captured = enabled;
 }
+void text_input(bool enabled) {
+    g_host.text_input = enabled;
+}
 // A 1280 by 896 drawable has 4 pixels to a field line and a menu column that starts at x 42.
 Display display() {
     return {{1280, 896}, 0, false};

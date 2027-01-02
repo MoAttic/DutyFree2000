@@ -404,7 +404,9 @@ void host_restore_display(Session &s) {
 
 /** Ties the options menu to the event pump and shows the window state in the options. */
 void host_options_ready(Session &s) {
-    ui::attach(*s.menu, *s.store);
+    ui::attach(*s.menu, *s.store, s.engine->console());
+    // build_overlay draws the console from here on, so its key may open it.
+    s.engine->register_console_renderer();
     observe(s);
 }
 
@@ -780,13 +782,15 @@ sys::NativeInput render_frame(Session &s, const sys::GpuDisplay &display, sys::S
     // The display stays on the GPU and brightness is a shader factor. A menu or counter rides
     // along as native quads, which the presenter draws over the placed display, so no pixel is
     // composed on the CPU.
-    if (overlay(draw_menu || support, options.fps, gameplay) == Overlay::None) {
+    const bool console_up = s.engine && s.engine->console_open();
+    if (overlay(draw_menu || support, options.fps, gameplay) == Overlay::None && !console_up) {
         return show(display, placement, nullptr);
     }
     const auto view = host_overlay_view(s, size, overlay_design(output, options), shown);
     const auto quads = build_overlay(shown, {options.fps != 0, gameplay, view.design, view.family,
                                              view.cursor, sys::presenter().presented(),
-                                             static_cast<float>(options.hud_safe_zone), support});
+                                             static_cast<float>(options.hud_safe_zone), support,
+                                             console_up ? s.engine->console() : nullptr});
     return show(display, placement, &quads);
 }
 
