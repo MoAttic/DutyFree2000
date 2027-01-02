@@ -19,6 +19,9 @@
 
 namespace dfs::sys {
 namespace {
+/** What the system name of every thread of the game starts with. */
+constexpr const char *kNamePrefix = "df2k-";
+
 #ifdef _WIN32
 /** What reads the processor time of one thread from any other. */
 using ThreadClock = HANDLE;
@@ -54,8 +57,21 @@ uint64_t read_clock(ThreadClock clock) noexcept {
     return GetThreadTimes(clock, &created, &ended, &kernel, &user) ? windows_time(kernel, user) : 0;
 }
 
-/** Windows keeps the role in the report only. */
-void show_name(const char *) {}
+/** Shows the role as the description of the thread. A Windows before 10 1607 has no such call and
+ *  keeps the role in the report only. */
+void show_name(const char *role) {
+    using Describe = HRESULT(WINAPI *)(HANDLE, PCWSTR);
+    const FARPROC found = GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription");
+    if (!found) {
+        return;
+    }
+    const std::string name = std::string(kNamePrefix) + role;
+    const std::wstring wide(name.begin(), name.end());
+    const auto describe = reinterpret_cast<Describe>(reinterpret_cast<void *>(found));
+    if (FAILED(describe(GetCurrentThread(), wide.c_str()))) {
+        throw std::runtime_error("Cannot name the thread " + name);
+    }
+}
 #else
 /** What reads the processor time of one thread from any other. */
 using ThreadClock = clockid_t;
@@ -89,8 +105,9 @@ void show_name(const char *role) {
     if (gettid() == getpid()) {
         return;
     }
-    if (pthread_setname_np(pthread_self(), role) != 0) {
-        throw std::invalid_argument(std::string("Not a thread name: ") + role);
+    const std::string name = std::string(kNamePrefix) + role;
+    if (pthread_setname_np(pthread_self(), name.c_str()) != 0) {
+        throw std::invalid_argument("Not a thread name: " + name);
     }
 #else
     (void)role;

@@ -360,7 +360,7 @@ void ThreadRig::play(const RigSetup &setup, const std::function<void(ThreadRig &
     }
     g_one_thread = setup.threads == Threads::One;
     const auto guest = [&] {
-        const sys::ThreadRole role(sys::kGuestRole);
+        const sys::ThreadRole role(sys::kMainRole);
         const sys::WatchedMemory ram(PS2_RAM_SIZE);
         load_scene_program(ram.data(), setup.load);
         k_set_core({r5900_interpret, r5900_resume});

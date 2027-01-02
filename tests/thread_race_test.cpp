@@ -73,8 +73,8 @@ void play_round(ThreadRig &rig, const MoTechAudioApi &engine) {
 void every_thread_worked() {
     const auto times = dfs::sys::thread_times();
     for (const char *const role :
-         {dfs::sys::kGuestRole, dfs::sys::kRasterRole, dfs::sys::kPresenterRole,
-          dfs::sys::kAudioRole, dfs::sys::kMusicRole}) {
+         {dfs::sys::kMainRole, dfs::sys::kRasterRole, dfs::sys::kPresentRole, dfs::sys::kAudioRole,
+          dfs::sys::kMusicRole}) {
         const auto found = std::ranges::find(times, std::string(role), &dfs::sys::ThreadTime::role);
         if (found == times.end() || found->cpu_ns == 0) {
             fail(role);

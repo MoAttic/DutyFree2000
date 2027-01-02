@@ -29,9 +29,9 @@ struct Registry {
     std::deque<MaterialDef> materials;
     std::deque<Mesh> meshes;
     std::unordered_multimap<uint64_t, MeshHandle> mesh_by_content;
-    std::deque<std::shared_ptr<const NativeDraw>> draws; // ordered by id, front is the oldest kept
+    std::deque<std::shared_ptr<const NativeDraw>> draws; // the kept ones only, ordered by id
     std::unordered_map<uint64_t, uint64_t> named;        // the id of each named draw
-    uint64_t first_id = 1, next_id = 1;
+    uint64_t next_id = 1;
     uint64_t epoch = 1;
 };
 
@@ -78,12 +78,14 @@ uint64_t mesh_hash(std::span<const Vertex> vertices, std::span<const uint32_t> i
 /** Appends a draw under the lock and returns its new id. */
 uint64_t push_draw(Registry &r, std::unique_ptr<NativeDraw> d) {
     d->id = r.next_id++;
-    if (r.draws.empty()) {
-        r.first_id = d->id;
-    }
     const uint64_t id = d->id;
     r.draws.push_back(std::move(d));
     return id;
+}
+
+/** Finds where the kept draws with an id of at least this one start. The caller holds the lock. */
+auto draws_from(Registry &r, uint64_t id) {
+    return std::ranges::lower_bound(r.draws, id, {}, [](const auto &d) { return d->id; });
 }
 
 /** Checks a vertex list and index list: whole triangles and every index inside the vertices. */
@@ -299,7 +301,6 @@ void registry_clear() {
     r.mesh_by_content.clear();
     r.draws.clear();
     r.named.clear();
-    r.first_id = r.next_id;
     ++r.epoch;
 }
 
@@ -355,14 +356,8 @@ std::shared_ptr<const NativeDraw> share_draw(uint64_t id) {
         }
         id = found->second;
     }
-    if (r.draws.empty() || id < r.first_id) {
-        return nullptr;
-    }
-    const uint64_t offset = id - r.first_id;
-    if (offset >= r.draws.size()) {
-        return nullptr;
-    }
-    return r.draws[static_cast<size_t>(offset)];
+    const auto at = draws_from(r, id);
+    return at != r.draws.end() && (*at)->id == id ? *at : nullptr;
 }
 
 /** Points a name at a draw. */
@@ -383,32 +378,21 @@ uint64_t next_draw_id() {
     return r.next_id;
 }
 
-/** Frees the draws of a kind below a mark. The freed slots at the front leave the queue. */
+/** Frees the draws of a kind below a mark. A draw of another kind stays, however old, and the freed
+ *  ones leave nothing behind for a later release to walk. */
 void release_draws_before(uint64_t mark, DrawKind kind) {
     auto &r = registry();
     std::lock_guard guard(r.lock);
-    const uint64_t kept = r.draws.size();
-    const uint64_t below = mark > r.first_id ? std::min(mark - r.first_id, kept) : 0;
-    for (uint64_t i = 0; i < below; ++i) {
-        auto &slot = r.draws[static_cast<size_t>(i)];
-        if (slot && slot->kind == kind) {
-            slot.reset();
-        }
-    }
-    while (!r.draws.empty() && !r.draws.front()) {
-        r.draws.pop_front();
-        ++r.first_id;
-    }
-    if (r.draws.empty()) {
-        r.first_id = std::max(r.first_id, std::min(mark, r.next_id));
-    }
+    const auto below = draws_from(r, mark);
+    const auto freed =
+        std::remove_if(r.draws.begin(), below, [kind](const auto &d) { return d->kind == kind; });
+    r.draws.erase(freed, below);
 }
 
 /** Counts the draws still kept. */
 size_t draw_count() {
     auto &r = registry();
     std::lock_guard guard(r.lock);
-    return static_cast<size_t>(
-        std::count_if(r.draws.begin(), r.draws.end(), [](const auto &d) { return d != nullptr; }));
+    return r.draws.size();
 }
 } // namespace dfs::renderer

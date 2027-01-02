@@ -6,6 +6,9 @@
 #include "sys/sys_benchmark.h"
 #include "sys/sys_threads.h"
 #include <algorithm>
+#ifdef __linux__
+#include <pthread.h>
+#endif
 #include <string>
 #include <thread>
 
@@ -42,6 +45,20 @@ void threads_of_a_role_add_up() {
     CHECK(time_of("first") > before);
 }
 
+#ifdef __linux__
+/** A profiler of the host tells the threads of the game apart by these names. */
+void the_system_names_a_thread_by_its_role() {
+    std::string name;
+    std::thread([&] {
+        const dfs::sys::ThreadRole role(dfs::sys::kPresentRole);
+        char text[16] = {};
+        CHECK(pthread_getname_np(pthread_self(), text, sizeof text) == 0);
+        name = text;
+    }).join();
+    CHECK(name == "df2k-present");
+}
+#endif
+
 void the_report_names_every_role() {
     CHECK(dfs::test::logged([] { dfs::sys::write_thread_times(stderr, 0); }).empty());
     const std::string text = dfs::test::logged([] { dfs::sys::write_thread_times(stderr, 2); });
@@ -55,6 +72,9 @@ int main() {
     CHECK(time_of("first") == 0);
     an_ended_thread_keeps_its_time();
     threads_of_a_role_add_up();
+#ifdef __linux__
+    the_system_names_a_thread_by_its_role();
+#endif
     the_report_names_every_role();
     CHECK(dfs::sys::process_cpu_ns() >= time_of("first"));
     return test_finish();

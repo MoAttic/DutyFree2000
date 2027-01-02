@@ -874,6 +874,8 @@ bool kern::create_host_context(Thread *t) {
     return t->fiber != nullptr;
 #elif defined(__ANDROID__)
     t->worker = std::thread([t] {
+        // A guest thread of Android runs the game as the main thread does elsewhere.
+        const dfs::sys::ThreadRole role(dfs::sys::kMainRole);
         try {
             t->wait();
             const uint64_t p = pointer_token(t);

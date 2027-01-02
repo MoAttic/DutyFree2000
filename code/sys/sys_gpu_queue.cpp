@@ -824,7 +824,7 @@ std::optional<Round> PresenterThread::Impl::next_round(std::unique_lock<std::mut
 
 /** Serves the device: a call first, then the queued lists, then the newest frame. */
 void PresenterThread::Impl::run(const Open &open) {
-    const ThreadRole role(kPresenterRole);
+    const ThreadRole role(kPresentRole);
     block_report_signal();
     std::unique_ptr<PresentDevice> device;
     try {

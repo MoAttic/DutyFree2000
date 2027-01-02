@@ -164,6 +164,29 @@ static void odd_sizes() {
     registry_clear();
 }
 
+/** A paused menu keeps the last marks of a match while it submits quads every frame. The quads are
+ *  still freed frame by frame and the mark stays. */
+static void a_held_mark_outlives_the_quads_after_it() {
+    registry_clear();
+    const auto m = register_material(MaterialDef{});
+    Quad q;
+    q.width = q.height = 8;
+    const std::vector<Quad> quads(3, q);
+    const uint64_t held = submit_mark(std::nullopt);
+    constexpr int kFrames = 5000, kRuns = 8;
+    for (int frame = 0; frame < kFrames; ++frame) {
+        const uint64_t mark = next_draw_id();
+        for (int run = 0; run < kRuns; ++run) {
+            assert(submit_quads(quads, m, 320, 240));
+        }
+        release_draws_before(mark, DrawKind::Quads);
+    }
+    assert(draw(held) && draw_count() == 1 + kRuns);
+    release_draws_before(next_draw_id(), DrawKind::Mark);
+    assert(!draw(held) && draw_count() == kRuns);
+    registry_clear();
+}
+
 int main(int argc, char **argv) {
     test_begin();
     CaseGroup cases(argc, argv);
@@ -171,5 +194,6 @@ int main(int argc, char **argv) {
     cases.run("renderer_native", [&] { status = test_main(); });
     cases.run_heavy("no_fixed_counts", no_fixed_counts);
     cases.run_heavy("odd_sizes", odd_sizes);
+    cases.run("a_held_mark_outlives_the_quads_after_it", a_held_mark_outlives_the_quads_after_it);
     return test_finish() != 0 ? 1 : status;
 }

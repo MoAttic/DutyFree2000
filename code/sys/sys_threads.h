@@ -9,18 +9,19 @@
 #include <vector>
 
 namespace dfs::sys {
-/** The roles of the threads the game starts. A role is shorter than 16 characters, the most a
- *  Linux thread name holds. */
-inline constexpr const char *kGuestRole = "guest";
+/** The roles of the threads the game starts. The system names such a thread "df2k-" and its role,
+ *  so a role has at most 10 characters: a Linux thread name holds 15. */
+inline constexpr const char *kMainRole = "main";
 inline constexpr const char *kRasterRole = "raster";
-inline constexpr const char *kPresenterRole = "presenter";
+inline constexpr const char *kPresentRole = "present";
 inline constexpr const char *kAudioRole = "audio";
 inline constexpr const char *kMusicRole = "music";
 inline constexpr const char *kPixelRole = "pixels";
 
 /** Gives the calling thread a role for as long as it lives. It must end on the thread that made it.
- *  The first thread of the process keeps its name, since the system shows that one as the name of
- *  the program. */
+ *  On Linux the first thread of the process keeps its name, since the system shows that one as
+ *  the name of the program. A thread that a library starts from a named thread carries that name
+ *  until the library names it. */
 class ThreadRole {
   public:
     explicit ThreadRole(const char *role);

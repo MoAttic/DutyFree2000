@@ -328,7 +328,7 @@ Work wait_for_work(const ANativeWindow *attached, uint64_t &presented, uint64_t 
  *  queued lists on every wake and shows each new display in the window. Targets and textures
  *  survive a pause, because the context outlives the window surface. */
 void presenter_loop() {
-    const ThreadRole role(kPresenterRole);
+    const ThreadRole role(kPresentRole);
     EglHost egl;
     const GlDevice gl = create_gl_device(egl.table());
     const MoTechGpuApi &device = *motech_gpu_gl_api(gl.get());

@@ -110,8 +110,8 @@ void print_frames(const std::vector<ShownPicture> &pictures, uint64_t since) {
 void print_threads(const Reading &from, const Reading &to, uint64_t fields) {
     uint64_t known = 0;
     for (const char *const role :
-         {dfs::sys::kGuestRole, dfs::sys::kRasterRole, dfs::sys::kPresenterRole,
-          dfs::sys::kAudioRole, dfs::sys::kMusicRole}) {
+         {dfs::sys::kMainRole, dfs::sys::kRasterRole, dfs::sys::kPresentRole, dfs::sys::kAudioRole,
+          dfs::sys::kMusicRole}) {
         const auto value = [role](const Reading &at) {
             const auto found = at.cpu.find(role);
             return found == at.cpu.end() ? uint64_t{0} : found->second;

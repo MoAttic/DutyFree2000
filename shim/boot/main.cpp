@@ -651,7 +651,7 @@ static void offer_menu_art(const df::Elf &elf, const std::string &path) {
 
 /** Boots the program the launch names and returns the exit status. */
 static int boot(const dfs::Launch &args) {
-    const dfs::sys::ThreadRole role(dfs::sys::kGuestRole);
+    const dfs::sys::ThreadRole role(dfs::sys::kMainRole);
     const auto engine = open_game_engine();
     if (!engine) {
         return 1;
