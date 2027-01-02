@@ -508,9 +508,11 @@ foreach(name IN ITEMS joy text)
   endforeach()
 endforeach()
 
-# The files that the host brings to the guest by name.
+# The files that the host brings to the guest by name, each unit test running its share of the cases.
 dfs_adapter_test(host_files dfs_shim)
-add_test(NAME host_files COMMAND host_files_test)
+foreach(index RANGE 8)
+  add_test(NAME host_files_${index} COMMAND host_files_test ${index} 9)
+endforeach()
 dfs_adapter_test(host_cast dfs_shim)
 add_test(NAME host_cast COMMAND host_cast_test)
 # The oracle record of made up guest functions.

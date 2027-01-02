@@ -8,6 +8,7 @@
 #include "g_public.h"
 #include "native_table.h"
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -345,17 +346,21 @@ void finds_by_path_with_promotion_off(const char *edition) {
 }
 } // namespace
 
-int main() {
+/** host_files_test <first> <step> runs every step-th case of each edition from the first on, so
+ * that each process stays within the time of a unit test. */
+int main(int argc, char **argv) {
     test_begin();
+    CHECK(argc == 3);
+    if (argc != 3) {
+        return test_finish();
+    }
+    constexpr std::array cases{serves_by_name,   reads_the_packs, leaves_when_it_cannot_write,
+                               queues_by_sector, finds_by_path,   finds_by_path_with_promotion_off};
     dfs::sys::fake_diagnostics().native_promote = true;
     make_disc();
-    for (const char *edition : kEditions) {
-        serves_by_name(edition);
-        reads_the_packs(edition);
-        leaves_when_it_cannot_write(edition);
-        queues_by_sector(edition);
-        finds_by_path(edition);
-        finds_by_path_with_promotion_off(edition);
+    const size_t step = std::stoul(argv[2]);
+    for (size_t i = std::stoul(argv[1]); i < cases.size() * std::size(kEditions); i += step) {
+        cases[i % cases.size()](kEditions[i / cases.size()]);
     }
     return test_finish();
 }
