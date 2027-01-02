@@ -156,10 +156,10 @@ class InterruptHold {
     bool before_;
 };
 
-/** Runs a guest function on a fresh context with its stack below the running thread. */
+/** Runs a guest function on a fresh context with its stack below the code that runs now. */
 void call_handler(uint32_t fn, uint32_t gp, uint32_t a0, uint32_t a1, uint32_t a2) {
     R5900Context hc;
-    R5900Context *cc = g_cur->ctx;
+    R5900Context *cc = g_cur->live();
     setr(&hc, kRegSp, (gpr(cc, kRegSp) - kInterruptFrameBytes) & kStackAlignMask);
     setr(&hc, kRegGp, gp);
     setr(&hc, kRegA0, a0);
@@ -167,7 +167,9 @@ void call_handler(uint32_t fn, uint32_t gp, uint32_t a0, uint32_t a1, uint32_t a
     setr(&hc, kRegA2, a2);
     setr(&hc, kRegRa, 0);
     hc.pc = fn;
-    guest_handler(fn & kPhysicalMask)(g_ram, &hc, g_rt);
+    const auto handler = guest_handler(fn & kPhysicalMask);
+    const HostFrame frame(&hc, handler);
+    handler(g_ram, &hc, g_rt);
 }
 
 /** Runs one list of guest handlers for a cause, on a copy so a handler may edit the list. */
@@ -278,9 +280,10 @@ void skip_to_next_event() {
 [[noreturn]] void report_deadlock() {
     for (auto &kv : g_threads) {
         Thread *t = kv.second;
-        const auto pc = t->ctx ? t->ctx->pc : 0;
-        const auto ra = t->ctx ? gpr(t->ctx, kRegRa) : 0;
-        const auto sp = t->ctx ? gpr(t->ctx, kRegSp) : 0;
+        R5900Context *const c = t->live();
+        const auto pc = c ? c->pc : 0;
+        const auto ra = c ? gpr(c, kRegRa) : 0;
+        const auto sp = c ? gpr(c, kRegSp) : 0;
         dfs_write_text(stderr,
                        "thread %d entry 0x%08x prio %d state %d sema %d wakeups %d pc 0x%08x "
                        "ra 0x%08x sp 0x%08x\n",
@@ -421,10 +424,10 @@ void pass_cpu([[maybe_unused]] Thread *from, Thread *to) {
 }
 
 /** Waits until the host side asks for the next field. False when a stepped field should wait for
- *  a moment without host frames, which a saved state needs. Such a moment can come only in a program
- *  with an interpreter and while a thread can run. When every thread waits, only the field wakes
- *  one, so it starts at once. A field that waited long enough starts anyway, and a save then says
- *  that the state is not flat. */
+ *  a moment without host frames, which a saved state needs. Such a moment can come only in a
+ * program with an interpreter and while a thread can run. When every thread waits, only the field
+ * wakes one, so it starts at once. A field that waited long enough starts anyway, and a save then
+ * says that the state is not flat. */
 bool await_grant() {
     if (!g_hosted) {
         return true;
@@ -502,7 +505,7 @@ void run_due_alarms(uint64_t now) {
         Alarm a = g_alarms[i];
         g_alarms.erase(g_alarms.begin() + (std::ptrdiff_t)i);
         const InterruptHold hold;
-        call_handler(a.handler, gpr(g_cur->ctx, kRegGp), (uint32_t)a.id, a.ticks, a.arg);
+        call_handler(a.handler, gpr(g_cur->live(), kRegGp), (uint32_t)a.id, a.ticks, a.arg);
     }
 }
 
@@ -632,7 +635,7 @@ void kern::setr(R5900Context *c, int r, uint32_t v) {
  *  and no other thread runs before it returns. */
 void k_call_guest(uint32_t addr, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
     R5900Context hc;
-    R5900Context *cc = g_cur ? g_cur->ctx : nullptr;
+    R5900Context *cc = g_cur ? g_cur->live() : nullptr;
     uint32_t sp = cc ? gpr(cc, kRegSp) - kCallFrameBytes : kDefaultStackTop;
     setr(&hc, kRegSp, sp & kStackAlignMask);
     setr(&hc, kRegGp, cc ? gpr(cc, kRegGp) : g_gp_default);
@@ -642,7 +645,7 @@ void k_call_guest(uint32_t addr, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t
     setr(&hc, kRegA3, a3);
     setr(&hc, kRegRa, 0);
     hc.pc = addr;
-    const HostFrame frame(nullptr);
+    const HostFrame frame(&hc, nullptr);
     const InterruptHold hold;
     guest_handler(addr & kPhysicalMask)(g_ram, &hc, g_rt);
 }
@@ -735,7 +738,7 @@ void run_from_entry(Thread *t) {
     if (t != &g_main) {
         t->ctx->pc = t->entry;
     }
-    const HostFrame frame(fn);
+    const HostFrame frame(t->ctx, fn);
     fn(g_ram, t->ctx, g_rt);
 }
 
@@ -754,17 +757,23 @@ void run_from_state(Thread *t) {
 }
 } // namespace
 
-/** Counts a host frame of the running thread, unless the interpreter itself is called. */
-HostFrame::HostFrame(game_native_fn fn) : counted_(fn != g_core.run && g_cur ? g_cur : nullptr) {
+/** Names the registers of the running thread and counts the frame, unless the interpreter itself is
+ *  called. */
+HostFrame::HostFrame(R5900Context *registers, game_native_fn fn)
+    : thread_(g_cur), before_(thread_ ? std::exchange(thread_->inner, registers) : nullptr),
+      counted_(thread_ && fn != g_core.run) {
     if (counted_) {
-        ++counted_->nested;
+        ++thread_->nested;
     }
 }
 
-/** Takes the frame off the count of its thread. */
+/** Gives the thread its registers from before and takes the frame off its count. */
 HostFrame::~HostFrame() {
+    if (thread_) {
+        thread_->inner = before_;
+    }
     if (counted_) {
-        --counted_->nested;
+        --thread_->nested;
     }
 }
 
@@ -907,6 +916,7 @@ void k_start(R5900Context *ctx, game_native_fn entry) {
     g_main.prio = 1;
     g_main.state = T_RUN;
     g_main.nested = 0;
+    g_main.inner = nullptr;
     g_main.resume_from = Resume::InPlace;
     g_main.entry = ctx->pc;
     g_main.ctx = ctx;
@@ -980,9 +990,11 @@ void walk_thread(dfs::guest::StateIo &io, Thread &t, int current) {
     if (!io.loading()) {
         return;
     }
-    t.nested = 0;
-    t.resume_from = t.id == current ? Resume::AtBoundary : Resume::AtPc;
+    // The old host stack ends first, because its frames still name registers and count themselves.
     release_host_context(&t);
+    t.nested = 0;
+    t.inner = nullptr;
+    t.resume_from = t.id == current ? Resume::AtBoundary : Resume::AtPc;
     if (t.state != T_DORMANT && !create_host_context(&t)) {
         shim_missing("no host context for a loaded thread");
     }
@@ -1090,6 +1102,7 @@ void k_init() {
     g_main.prio = 1;
     g_main.state = T_RUN;
     g_main.ctx = nullptr; // the boot code gives the context at the first trap
+    g_main.inner = nullptr;
     g_threads[1] = &g_main;
     g_cur = &g_main;
 }

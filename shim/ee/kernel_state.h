@@ -86,6 +86,14 @@ struct Thread {
     uint32_t entry = 0, stack = 0, stack_size = 0, gp = 0, attr = 0, arg = 0;
     int64_t seq = 0;
     R5900Context *ctx = nullptr;
+    /** The registers of the innermost host call into guest code. A native routine may run guest
+     * code on a copy of the registers, and then the stack pointer of ctx is not the one in use.
+     * Null while no host call stands on the thread. */
+    R5900Context *inner = nullptr;
+    /** The registers that the guest code of the thread runs on now. */
+    R5900Context *live() const {
+        return inner ? inner : ctx;
+    }
     /** Host frames below the running guest code that a saved state could not name. */
     int nested = 0;
     Resume resume_from = Resume::InPlace;

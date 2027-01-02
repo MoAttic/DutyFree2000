@@ -63,8 +63,8 @@ static void test_guest_threads(uint8_t *ram, PS2Runtime &rt) {
     R5900Context main;
     g_ram = ram;
     g_rt = &rt;
-    // The clock counts guest work. On the clock of the wall a slow machine reaches the end of a field,
-    // which goes to a raster queue that this test never starts.
+    // The clock counts guest work. On the clock of the wall a slow machine reaches the end of a
+    // field, which goes to a raster queue that this test never starts.
     dfs::sys::fake_diagnostics().realtime = false;
     k_init();
     // A higher priority guest returns to its caller and can reuse its thread slot.
@@ -163,8 +163,134 @@ static void test_jump_outside(uint8_t *ram) {
     assert(false && "the jump ran on");
 }
 
-/** With the argument "field" the run holds the field case alone, because the kernel keeps its thread
- *  and semaphore numbers for the life of the process. With "jump" it holds the jump case. */
+constexpr U kOuterStack = 0x20000, kInterruptMark = 0x900;
+/** How far below the outer stack the interrupt handler of this test would keep its return address
+ * if the kernel took that stack: the bytes the kernel leaves free and a part of the handler frame.
+ */
+constexpr U kReturnSlot = 0x610;
+/** Runs the callee on a copy of the registers, as a native routine that calls guest code does. */
+static void on_copied_registers(uint8_t *ram, R5900Context *ctx, PS2Runtime *rt) {
+    R5900Context copy = *ctx;
+    copy.pc = callee;
+    rt->dispatchGuestBranch(ram, &copy,
+                            {callee, 0, 0, PS2Runtime::GuestBranchKind::DirectCall, "copied"});
+    ctx->pc = getRegU32(ctx, 31);
+}
+/** An interrupt inside guest code that a native routine runs on a copy of the registers leaves the
+ *  stack of that code alone. The handler starts with a return address of zero and saves it. The
+ *  callee holds its own return address at the place the handler would use below the outer stack. */
+static void test_interrupt_in_copied_call(uint8_t *ram, R5900Context &c) {
+    constexpr U adapter = base + 0x300, handler = base + 0x500;
+    const U outer[] = {r(0, 31, 0, 16, 0, 33), (3u << 26) | (adapter >> 2), 0, r(0, 16, 0, 0, 0, 8),
+                       0};
+    const U body[] = {i(9, 29, 29, 0u - kReturnSlot),
+                      i(43, 29, 31, 0),
+                      i(9, 0, 8, 2),
+                      i(9, 8, 8, 0u - 1),
+                      i(5, 8, 0, 0u - 2), // the backward branch is the checkpoint
+                      0,
+                      i(35, 29, 31, 0),
+                      ret,
+                      i(9, 29, 29, kReturnSlot)};
+    const U saves[] = {i(9, 29, 29, 0u - 0x20),
+                       i(43, 29, 31, 0x10),
+                       i(9, 0, 8, 1),
+                       i(43, 0, 8, kInterruptMark),
+                       ret,
+                       i(9, 29, 29, 0x20)};
+    std::memcpy(ram + base, outer, sizeof outer);
+    std::memcpy(ram + callee, body, sizeof body);
+    std::memcpy(ram + handler, saves, sizeof saves);
+    g_ps2RecompiledFunctionTable[(adapter - base) / 4] = on_copied_registers;
+    c.r[4] = _mm_cvtsi32_si128(1);
+    c.r[5] = _mm_cvtsi32_si128(handler);
+    assert(k_syscall("AddDmacHandler", &c));
+    c.r[4] = _mm_cvtsi32_si128(1);
+    assert(k_syscall("EnableDmac", &c));
+    k_dmac_raise(1);
+    c.pc = base;
+    r5900_interpret(ram, &c, g_rt);
+    assert(ram[kInterruptMark] == 1);
+    assert(!c.pc && getRegU32(&c, 29) == kOuterStack);
+}
+/** The stack pointer that a guest function got from a host call. */
+static U host_call_stack;
+/** A host call from code on a copy of the registers goes below the stack of that copy. */
+static void test_host_call_in_copied_call(uint8_t *ram, R5900Context &c) {
+    constexpr U target = base + 0x520, inner_stack = kOuterStack - 0x1000;
+    g_ps2RecompiledFunctionTable[(callee - base) / 4] = [](uint8_t *, R5900Context *ctx,
+                                                           PS2Runtime *) {
+        ctx->r[29] = _mm_cvtsi32_si128(int(inner_stack));
+        k_call_guest(target, 0);
+        ctx->pc = getRegU32(ctx, 31);
+    };
+    g_ps2RecompiledFunctionTable[(target - base) / 4] =
+        [](uint8_t *, R5900Context *ctx, PS2Runtime *) { host_call_stack = getRegU32(ctx, 29); };
+    assert(k_syscall("GetThreadId", &c)); // the first trap gives the kernel the registers
+    on_copied_registers(ram, &c, g_rt);
+    assert(host_call_stack && host_call_stack < inner_stack);
+}
+/** The semaphore that the thread of this test signals, and what its waiter got. */
+static U waited_sema, wait_result;
+/** A wait inside code on a copy of the registers answers in that copy and not in the outer ones. */
+static void test_wait_in_copied_call(uint8_t *ram, R5900Context &c) {
+    constexpr U signaller = base + 0x540, outer_result = 77;
+    const U sema[] = {0, 1, 0, 0, 0, 0};
+    std::memcpy(ram + descriptor, sema, sizeof sema);
+    c.r[4] = _mm_cvtsi32_si128(descriptor);
+    assert(k_syscall("CreateSema", &c));
+    waited_sema = getRegU32(&c, 2);
+    const U thread[] = {0, signaller, 0x10000, 0x4000, 0, 5, 0, 0};
+    std::memcpy(ram + descriptor, thread, sizeof thread);
+    assert(k_syscall("CreateThread", &c));
+    g_ps2RecompiledFunctionTable[(signaller - base) / 4] = [](uint8_t *, R5900Context *ctx,
+                                                              PS2Runtime *) {
+        ctx->r[4] = _mm_cvtsi32_si128(int(waited_sema));
+        assert(k_syscall("SignalSema", ctx));
+    };
+    g_ps2RecompiledFunctionTable[(callee - base) / 4] = [](uint8_t *, R5900Context *ctx,
+                                                           PS2Runtime *) {
+        ctx->r[2] = _mm_setzero_si128();
+        ctx->r[4] = _mm_cvtsi32_si128(int(waited_sema));
+        assert(k_syscall("WaitSema", ctx));
+        wait_result = getRegU32(ctx, 2);
+        ctx->pc = getRegU32(ctx, 31);
+    };
+    c.r[4] = c.r[2];
+    assert(k_syscall("StartThread", &c));
+    c.r[2] = _mm_cvtsi32_si128(outer_result);
+    on_copied_registers(ram, &c, g_rt);
+    assert(wait_result == waited_sema && getRegU32(&c, 2) == outer_result);
+}
+/** The kernel follows guest code onto a copy of the registers. */
+static void test_copied_registers(uint8_t *ram, std::string_view name) {
+    PS2Runtime rt(shim_imports());
+    rt.rdram = ram;
+    g_ram = ram;
+    g_rt = &rt;
+    dfs::sys::fake_diagnostics().realtime = false;
+    std::fill_n(g_ps2RecompiledFunctionTable, g_ps2RecompiledFunctionTableSlotCount,
+                r5900_interpret);
+    k_set_core({r5900_interpret, r5900_resume});
+    k_init();
+    R5900Context c;
+    c.r[29] = _mm_cvtsi32_si128(kOuterStack);
+    if (name == "copied_interrupt") {
+        test_interrupt_in_copied_call(ram, c);
+    } else if (name == "copied_host_call") {
+        test_host_call_in_copied_call(ram, c);
+    } else {
+        assert(name == "copied_wait");
+        test_wait_in_copied_call(ram, c);
+    }
+    k_shutdown();
+    g_ram = nullptr;
+    g_rt = nullptr;
+}
+
+/** With the argument "field" the run holds the field case alone, because the kernel keeps its
+ * thread and semaphore numbers for the life of the process. With "jump" it holds the jump case, and
+ * with "copied_" and a name one case of guest code on a copy of the registers. */
 int main(int argc, char **argv) {
     test_begin();
     std::vector<uint8_t> ram(PS2_RAM_SIZE);
@@ -174,6 +300,10 @@ int main(int argc, char **argv) {
     }
     if (argc > 1 && std::string_view(argv[1]) == "jump") {
         test_jump_outside(ram.data());
+    }
+    if (argc > 1 && std::string_view(argv[1]).starts_with("copied_")) {
+        test_copied_registers(ram.data(), argv[1]);
+        return test_finish();
     }
     auto imports = shim_imports();
     imports.kernel_trap = [](int n, R5900Context *c) {

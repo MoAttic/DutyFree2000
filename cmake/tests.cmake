@@ -608,6 +608,10 @@ if(TARGET dfs_standalone)
   add_test(NAME r5900_jump_outside COMMAND r5900_interp_test jump)
   set_tests_properties(r5900_jump_outside PROPERTIES PASS_REGULAR_EXPRESSION
     "jump outside the program to 0x00100000 from 0x00200000 \\(instruction 0x01400008")
+  # Guest code on a copy of the registers needs a kernel of its own, one for each case.
+  foreach(name IN ITEMS interrupt host_call wait)
+    add_test(NAME r5900_copied_${name} COMMAND r5900_interp_test copied_${name})
+  endforeach()
   # The saved bytes, the replay and the heap of ragdolls each run as a unit test of their own, so
   # each fits the CPU budget.
   foreach(index RANGE 2)

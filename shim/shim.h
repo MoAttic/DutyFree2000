@@ -54,16 +54,20 @@ bool k_stepped();
 namespace kern {
 struct Thread;
 }
-/** Counts a host frame below guest code while it lives. The interpreter itself does not count. */
+/** One host call into guest code while it lives. It names the registers that the code runs on, so
+ * an interrupt or a host call stays below the stack of that code. It also counts the host frame,
+ * but the interpreter itself does not count. */
 class HostFrame {
   public:
-    explicit HostFrame(game_native_fn fn);
+    HostFrame(R5900Context *registers, game_native_fn fn);
     ~HostFrame();
     HostFrame(const HostFrame &) = delete;
     HostFrame &operator=(const HostFrame &) = delete;
 
   private:
-    kern::Thread *counted_;
+    kern::Thread *thread_;
+    R5900Context *before_;
+    bool counted_;
 };
 bool k_syscall(const std::string &name, R5900Context *c); // true when served
 void k_checkpoint();

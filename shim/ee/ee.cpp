@@ -292,7 +292,7 @@ void shim_run_recompiled_body(uint8_t *ram, R5900Context *ctx, PS2Runtime *runti
         motech_text_message(b, sizeof b, "no function body at 0x%08x", t);
         missing(ctx, b);
     }
-    const HostFrame frame(fn);
+    const HostFrame frame(ctx, fn);
     run_recompiled(ram, ctx, runtime, fn, t);
 }
 
@@ -319,7 +319,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *ram, R5900Context *ctx, const Gues
     }
     ++guestCalls;
     trace_call(target);
-    const HostFrame frame(fn);
+    const HostFrame frame(ctx, fn);
     if (native) {
         fn(ram, ctx, this);
     } else {

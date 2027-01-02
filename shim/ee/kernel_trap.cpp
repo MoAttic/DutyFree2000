@@ -96,7 +96,7 @@ void sema_wake_one(Sema &s, int id) {
         Thread *t = g_threads[tid];
         --s.count;
         wake(t);
-        setr(t->ctx, 2, (uint32_t)id);
+        setr(t->live(), 2, (uint32_t)id);
     }
 }
 
@@ -154,6 +154,7 @@ bool trap_start_thread(TrapCall &t) {
     }
     th->wakeups = 0;
     th->nested = 0;
+    th->inner = nullptr;
     th->resume_from = Resume::InPlace;
     wake(th);
     setr(t.c, 2, (uint32_t)th->id);
@@ -295,7 +296,7 @@ bool trap_release_wait(TrapCall &t) {
     if (it != g_threads.end() && waits()) {
         // A sleeper keeps the zero its call left, as the program has always seen it.
         if (it->second->state == T_WAIT_SEMA) {
-            setr(it->second->ctx, 2, kTrapError);
+            setr(it->second->live(), 2, kTrapError);
         }
         wake(it->second);
     }
