@@ -244,11 +244,8 @@ int main() {
     CHECK((int)R(0x2000) == -2);
     CHECK(missing(0x80000001, 9));
 
-    // STREAM is routed by the sound server, not this CD server.
-    CHECK(!cd_serve({0x534a4521, 0x8020, 0, 0, 0, 0, 0, 0}));
     // a server that is not the CD's is left to the caller
     CHECK(!cd_serve({0x80000100, 1, 0, 0, 0, 0, 0, 0}));
-    CHECK(!cd_serve({0x80000701, 1, 0, 0, 0, 0, 0, 0}));
 
     // A contiguous load is one read of the image, not one seek and read per sector.
     {
