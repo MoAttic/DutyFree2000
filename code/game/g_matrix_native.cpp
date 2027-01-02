@@ -239,7 +239,7 @@ void MatrixUnit::matrixLook() {
     }
     v.back() = *memory<EeFloat>(getRegU32(ctx, kStackPointerRegister));
     const auto part = [&v](size_t i) { return Vec3{v.at(i), v.at(i + 1), v.at(i + 2)}; };
-    set_look(rows(0), part(0), part(kVec3Count), part(2 * kVec3Count));
+    set_look(rows(0), part(0), part(kVec3Count), part(size_t{2} * kVec3Count));
 }
 
 /** Writes the view from an eye at a target and notes it as the view of the camera. */
