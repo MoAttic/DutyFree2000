@@ -3,11 +3,13 @@
 #include "sys/sys_overlay.h"
 #include "sys/sys_software.h"
 #include <array>
+#include <exception>
 #include <span>
 #include <stdexcept>
 #include <vector>
 extern "C" {
 #include <motech/profiler.h>
+#include <pixels.h>
 }
 
 namespace df {
@@ -83,15 +85,6 @@ class Numbers {
   private:
     uint32_t state_;
 };
-
-/** Mixes a picture into a hash. */
-uint64_t mix_picture(uint64_t hash, std::span<const uint32_t> pixels) {
-    constexpr uint64_t kPrime = 0x100000001B3ull;
-    for (const uint32_t pixel : pixels) {
-        hash = (hash ^ pixel) * kPrime;
-    }
-    return hash;
-}
 
 /** A corner seen through the camera, in clip space. */
 MoTechGpuVertex seen(Point p, float s, float t, float light) {
@@ -317,45 +310,116 @@ uint64_t record_frame(GpuList &list, uint32_t frame, float scale) {
     constexpr uint64_t kTriangleCorners = 3;
     return vertices / kTriangleCorners;
 }
+/** The scene on the software device, as the harness draws it frame by frame. */
+class Hall {
+  public:
+    /** Makes the device and queues the target and the textures. */
+    Hall(const TinyBench &bench, const MoTechTinyHost &host)
+        : host_(host), output_(bench.output), scale_(dfs::sys::percent_scale(bench.scale_percent)),
+          device_([this](std::span<const uint32_t> pixels, Size) { shown_ = pixels; },
+                  bench.threads) {
+        const Size target{int(scale_.edge(kConsoleFrameWidth)),
+                          int(scale_.edge(kConsoleFrameHeight))};
+        dfs::sys::gpu_enqueue(first_list(target));
+        display_.target = kTarget;
+        display_.source = {0, 0, target.w, target.h};
+        display_.target_width = target.w;
+        display_.rows = kConsoleFrameHeight;
+        placement_.linear = true;
+    }
+
+    /** The callbacks of the harness. A software device has no GPU time. */
+    MoTechTinyScene callbacks() {
+        MoTechTinyScene scene{};
+        scene.self = this;
+        scene.draw = [](void *self, uint32_t frame) {
+            return static_cast<Hall *>(self)->draw(frame);
+        };
+        scene.triangles = [](void *self) { return static_cast<Hall *>(self)->triangles_; };
+        scene.frame_ns = [](void *self) { return static_cast<Hall *>(self)->frame_ns_; };
+        return scene;
+    }
+
+    /** The sink of the harness, which takes the last picture into the hash. */
+    MoTechTinySink sink() {
+        const auto take = [](void *self, const uint32_t *pixels, uint32_t width, uint32_t height) {
+            auto &hash = static_cast<Hall *>(self)->pictures_;
+            hash = motech_pixels_hash(hash, pixels, size_t(width) * height);
+            return true;
+        };
+        return {take, this};
+    }
+
+    /** The hash over the first and the last picture. */
+    uint64_t pictures() const {
+        return pictures_;
+    }
+
+    /** Throws what a frame threw, which must not pass through the C frames of the harness. */
+    void rethrow() const {
+        if (error_) {
+            std::rethrow_exception(error_);
+        }
+    }
+
+  private:
+    /** Draws and shows one frame. Returns null when it failed. */
+    const uint32_t *draw(uint32_t frame) noexcept {
+        try {
+            GpuList list = dfs::sys::gpu_take_list();
+            triangles_ = record_frame(list, frame, scale_.factor());
+            dfs::sys::gpu_enqueue(std::move(list));
+            (void)dfs::sys::gpu_service(device_.api());
+            device_.show(display_, output_, placement_, nullptr);
+            const uint64_t at = host_.now_ns();
+            frame_ns_ = at - shown_at_;
+            shown_at_ = at;
+            if (frame == 0) {
+                pictures_ = motech_pixels_hash(0, shown_.data(), shown_.size());
+            }
+            MOTECH_PROFILE_FRAME_END();
+            return shown_.data();
+        } catch (...) {
+            error_ = std::current_exception();
+            return nullptr;
+        }
+    }
+
+    const MoTechTinyHost &host_;
+    Size output_;
+    dfs::sys::Scale scale_;
+    std::span<const uint32_t> shown_;
+    dfs::sys::SoftwareDevice device_;
+    dfs::sys::GpuDisplay display_;
+    dfs::sys::Presentation placement_;
+    std::exception_ptr error_;
+    uint64_t shown_at_ = 0, frame_ns_ = 0, pictures_ = 0;
+    size_t triangles_ = 0;
+};
 } // namespace
 
-TinyBenchRun run_tiny_bench(const TinyBench &bench, const TinyClocks &clocks) {
+MoTechTinyResult run_tiny_bench(const TinyBench &bench, const MoTechTinyHost &host) {
     const bool sized = bench.output.w > 0 && bench.output.h > 0 && bench.scale_percent > 0;
-    if (!sized || bench.frames < bench.warm_frames + 2) {
+    // A frame time runs from the frame shown before, so one warm frame at least.
+    if (!sized || bench.warm_frames < 1 || bench.frames < bench.warm_frames + 2) {
         throw std::invalid_argument("The benchmark needs a size and a frame to measure");
     }
-    const dfs::sys::Scale scale = dfs::sys::percent_scale(bench.scale_percent);
-    const Size target{int(scale.edge(kConsoleFrameWidth)), int(scale.edge(kConsoleFrameHeight))};
-    TinyBenchRun run;
-    uint32_t frame = 0;
-    dfs::sys::SoftwareDevice device(
-        [&](std::span<const uint32_t> pixels, Size) {
-            if (frame == 0 || frame + 1 == bench.frames) {
-                run.pictures = mix_picture(run.pictures, pixels);
-            }
-        },
-        bench.threads);
-    dfs::sys::gpu_enqueue(first_list(target));
-    dfs::sys::GpuDisplay display;
-    display.target = kTarget;
-    display.source = {0, 0, target.w, target.h};
-    display.target_width = target.w;
-    display.rows = kConsoleFrameHeight;
-    dfs::sys::Presentation placement;
-    placement.linear = true;
-    dfs::sys::BenchmarkRun measured(bench.warm_frames);
-    for (; frame < bench.frames; ++frame) {
-        GpuList list = dfs::sys::gpu_take_list();
-        run.triangles = record_frame(list, frame, scale.factor());
-        dfs::sys::gpu_enqueue(std::move(list));
-        (void)dfs::sys::gpu_service(device.api());
-        device.show(display, bench.output, placement, nullptr);
-        measured.frame(clocks.now_ns(), clocks.cpu_ns(), dfs::sys::gpu_time(device.api()));
-        MOTECH_PROFILE_FRAME_END();
+    Hall hall_scene(bench, host);
+    const MoTechTinyScene scene = hall_scene.callbacks();
+    MoTechTinyRun run{};
+    run.frames = bench.frames;
+    run.warm = uint32_t(bench.warm_frames);
+    run.width = uint32_t(bench.output.w);
+    run.height = uint32_t(bench.output.h);
+    run.cpu_budget_ms = bench.cpu_budget_ms;
+    const MoTechTinySink sink = hall_scene.sink();
+    MoTechTinyResult result{};
+    if (!motech_tiny_run(&run, &host, &scene, &sink, &result)) {
+        hall_scene.rethrow();
+        throw std::runtime_error("The Tiny harness refused the run");
     }
-    if (const auto result = measured.result(dfs::sys::process_peak_ram_bytes())) {
-        run.result = *result;
-    }
-    return run;
+    // The hash of this scene starts at 0, and that of the harness does not.
+    result.pictures = hall_scene.pictures();
+    return result;
 }
 } // namespace df

@@ -1,30 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/** The numbers of a benchmark run: the rate and the time of the frames that were shown, what they
- *  cost the processor and the GPU, and the memory the process held at its peak. */
+/** The frames of a game run and what this host tells a benchmark. The sums, the report and the
+ *  Tiny harness are those of MoTech. */
 #pragma once
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
+extern "C" {
+#include <tiny.h>
+}
 
 namespace dfs::sys {
 /** The frames at the start of a run that a benchmark leaves out, while caches and stores fill. */
 inline constexpr size_t kBenchmarkWarmFrames = 120;
 
-/** What a run measured. A frame time is the time from one shown frame to the next. */
-struct BenchmarkResult {
-    size_t frames = 0;      /**< Frame times measured. */
-    double min_fps = 0;     /**< The rate of the longest frame time. */
-    double average_fps = 0; /**< The frames over the time they took together. */
-    double low_fps = 0; /**< The rate of the mean of the longest 1 percent, at least one frame. */
-    double p50_ms = 0, p95_ms = 0, p99_ms = 0;
-    double cpu_ms = 0;                  /**< Processor time of all threads for each frame. */
-    std::optional<double> gpu_ms;       /**< Mean GPU time of a frame, none without a GPU timer. */
-    std::optional<double> peak_ram_mib; /**< Peak resident memory, none where the host has none. */
-};
-
-/** Takes the frames of a run as they are shown. */
+/** Takes the frames of a run as they are shown. A frame time is the time from one shown frame to
+ *  the next. */
 class BenchmarkRun {
   public:
     /** Leaves out the first warm_frames frames. */
@@ -33,7 +25,7 @@ class BenchmarkRun {
      *  the GPU time of the frame. */
     void frame(uint64_t at_ns, uint64_t cpu_ns, std::optional<uint64_t> gpu_ns);
     /** Sums the run up, none when it showed too few frames for one frame time. */
-    std::optional<BenchmarkResult> result(std::optional<uint64_t> peak_ram_bytes) const;
+    std::optional<MoTechTinyNumbers> result(std::optional<uint64_t> peak_ram_bytes) const;
 
   private:
     size_t warm_;
@@ -44,11 +36,14 @@ class BenchmarkRun {
     std::vector<uint64_t> frame_ns_;
 };
 
-/** The report line of a run. A number the host does not have reads unavailable, never zero. */
-std::string benchmark_line(const BenchmarkResult &result);
+/** The report line of a run. A number the host does not have reads unavailable, never zero. Throws
+ *  std::logic_error when the numbers hold stages, which the game does not name. */
+std::string benchmark_line(const MoTechTinyNumbers &numbers);
 
 /** The processor time all threads of the process have used, in nanoseconds. */
 uint64_t process_cpu_ns();
 /** The peak resident memory of the process in bytes, none where the host does not tell. */
 std::optional<uint64_t> process_peak_ram_bytes();
+/** The host of a Tiny run: the clocks and the peak memory of this machine. It measures no load. */
+MoTechTinyHost benchmark_host();
 } // namespace dfs::sys

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The numbers of a benchmark, the software device that shows without a GPU and the fixed scene of
-// the Tiny benchmark. The clocks are made up, and no window, disc or GPU is used.
+// the Tiny benchmark. The clocks are made up, those of the scene by MoTech, and no window, disc or
+// GPU is used.
 #include "dfs_check.h"
 #include "sys/sys_benchmark.h"
 #include "sys/sys_software.h"
@@ -10,7 +11,11 @@
 #include <cmath>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
+extern "C" {
+#include <tiny_clock.h>
+}
 
 using namespace dfs;
 
@@ -41,17 +46,17 @@ void sums_up_the_frame_times() {
     frames[120] = 30;
     const auto r = run_of(frames, 0).result(256u << 20u);
     CHECK(r && r->frames == 200);
-    CHECK(near(r->min_fps, 1000.0 / 30.0));
+    CHECK(near(r->least_fps, 1000.0 / 30.0));
     CHECK(near(r->average_fps, 200.0 * 1000.0 / 2030.0));
     CHECK(near(r->low_fps, 1000.0 / 25.0)); // the two longest, 20 and 30 ms
     CHECK(near(r->p50_ms, 10.0) && near(r->p95_ms, 10.0) && near(r->p99_ms, 20.0));
     CHECK(near(r->cpu_ms, 5.0));
-    CHECK(!r->gpu_ms && r->peak_ram_mib && near(*r->peak_ram_mib, 256.0));
+    CHECK(!r->has_gpu && r->has_peak && near(r->peak_mib, 256.0));
 }
 
 void leaves_the_warm_frames_out() {
     const auto r = run_of({500, 500, 10, 10}, 3).result(std::nullopt);
-    CHECK(r && r->frames == 2 && near(r->min_fps, 100.0) && near(r->cpu_ms, 5.0));
+    CHECK(r && r->frames == 2 && near(r->least_fps, 100.0) && near(r->cpu_ms, 5.0));
     CHECK(!run_of({}, 0).result(std::nullopt));
     CHECK(!run_of({10, 10}, 3).result(std::nullopt));
 }
@@ -61,13 +66,13 @@ void a_missing_number_reads_unavailable() {
     CHECK(sys::benchmark_line(*r) ==
           "benchmark: frames=2 min_fps=100.00 average_fps=100.00 low1_fps=100.00 frame_ms "
           "p50=10.000 p95=10.000 p99=10.000 cpu_ms=5.000 gpu_ms=unavailable "
-          "peak_ram_mib=unavailable\n");
+          "peak_ram_mib=unavailable load=unavailable\n");
     sys::BenchmarkRun timed(0);
     timed.frame(kMs, 0, 1);
     timed.frame(2 * kMs, 0, 2 * kMs);
     timed.frame(3 * kMs, 0, 4 * kMs);
     const auto gpu = timed.result(kMs);
-    CHECK(gpu && gpu->gpu_ms && near(*gpu->gpu_ms, 3.0));
+    CHECK(gpu && gpu->has_gpu && near(gpu->gpu_ms, 3.0));
 }
 
 void the_software_device_hands_over_the_whole_picture() {
@@ -140,11 +145,14 @@ void the_workers_do_every_part_once() {
     }
 }
 
-uint64_t g_now = 0;
-
-/** Each reading is 4 ms after the one before. */
-uint64_t fake_now() {
-    return g_now += 4 * kMs;
+/** A made up host: each read of the clock is 4 ms on, and each of the processor time cpu_ms. */
+MoTechTinyHost made_up_host(uint64_t cpu_ms) {
+    const MoTechTinyClock clock{.now_step_ns = 4 * kMs,
+                                .now_grow_ns = 0,
+                                .cpu_step_ns = cpu_ms * kMs,
+                                .peak_bytes = 32u << 20u,
+                                .load = 0};
+    return motech_tiny_clock_host(&clock);
 }
 
 void the_scene_is_the_same_every_run() {
@@ -154,22 +162,28 @@ void the_scene_is_the_same_every_run() {
     bench.output = {64, 48};
     bench.scale_percent = 10;
     bench.threads = 7;
-    const df::TinyClocks clocks{fake_now, [] { return uint64_t{0}; }};
-    const df::TinyBenchRun first = df::run_tiny_bench(bench, clocks);
-    CHECK(first.result.frames == 2 && near(first.result.average_fps, 250.0));
+    // Three reads of the clock lie between one shown frame and the next.
+    const MoTechTinyResult first = df::run_tiny_bench(bench, made_up_host(3));
+    CHECK(first.numbers.frames == 2 && near(first.numbers.average_fps, 1000.0 / 12.0));
+    CHECK(near(first.numbers.cpu_ms, 3.0) && first.numbers.within_budget);
+    CHECK(near(first.numbers.cpu_budget_ms, df::kTinyCpuBudgetMs));
     CHECK(first.triangles > 8000 && first.pictures != 0);
+    CHECK(!df::run_tiny_bench(bench, made_up_host(5)).numbers.within_budget);
     bench.threads = 1;
-    CHECK(df::run_tiny_bench(bench, clocks).pictures == first.pictures);
+    CHECK(df::run_tiny_bench(bench, made_up_host(3)).pictures == first.pictures);
     bench.frames = 4;
-    CHECK(df::run_tiny_bench(bench, clocks).pictures != first.pictures);
-    bench.frames = 2;
-    bool refused = false;
-    try {
-        (void)df::run_tiny_bench(bench, clocks);
-    } catch (const std::invalid_argument &) {
-        refused = true;
+    CHECK(df::run_tiny_bench(bench, made_up_host(3)).pictures != first.pictures);
+    for (const auto &[frames, warm] : {std::pair{2u, 1u}, std::pair{3u, 0u}}) {
+        bench.frames = frames;
+        bench.warm_frames = warm;
+        bool refused = false;
+        try {
+            (void)df::run_tiny_bench(bench, made_up_host(3));
+        } catch (const std::invalid_argument &) {
+            refused = true;
+        }
+        CHECK(refused);
     }
-    CHECK(refused);
 }
 } // namespace
 

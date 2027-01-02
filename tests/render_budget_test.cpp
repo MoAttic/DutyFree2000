@@ -8,6 +8,7 @@
 #include <cstdio>
 extern "C" {
 #include <motech/frame_budget.h>
+#include <tiny_clock.h>
 }
 
 namespace {
@@ -26,14 +27,15 @@ uint64_t no_time() {
     return 0;
 }
 
-/** The clock of the benchmark is read once after each frame is drawn. The first read enters play,
- *  so the textures of the first frame count for no frame. */
+/** The harness reads the clock before and after each draw, and the scene once when the frame is
+ *  shown. The second read follows the first frame and enters play, so the textures of that frame
+ *  count for no frame. */
 uint64_t enter_play() {
-    static uint64_t now = 0;
-    if (now == 0) {
+    static uint64_t reads = 0;
+    if (++reads == 2) {
         motech_frame_meter_play(g_meter, true);
     }
-    return ++now;
+    return reads;
 }
 
 /** Draws the scene under a budget and returns what the meter judged. */
@@ -50,7 +52,10 @@ int judge(const MoTechFrameCost &budget, MoTechFrameReport &report) {
     bench.output = {kWidth, kHeight};
     bench.scale_percent = kScalePercent;
     bench.threads = 1;
-    g_triangles = df::run_tiny_bench(bench, {.now_ns = enter_play, .cpu_ns = no_time}).triangles;
+    const MoTechTinyClock clock{};
+    MoTechTinyHost host = motech_tiny_clock_host(&clock);
+    host.now_ns = enter_play;
+    g_triangles = df::run_tiny_bench(bench, host).triangles;
     const int status = motech_frame_meter_result(g_meter, &report);
     CHECK(motech_profile_unbind(motech_frame_meter_api(g_meter)) == MOTECH_OK);
     motech_frame_meter_destroy(g_meter);

@@ -1,50 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sys_benchmark.h"
-#include "sys_frame.h"
+#include "sys_public.h"
 #include <algorithm>
 #include <array>
-#include <cstdio>
 #include <ctime>
-#include <functional>
-#include <numeric>
+#include <stdexcept>
 #ifndef _WIN32
 #include <sys/resource.h>
 #endif
-extern "C" {
-#include <motech/text.h>
-}
 
 namespace dfs::sys {
 namespace {
 constexpr double kNsPerMillisecondF = 1e6;
-constexpr double kNsPerSecondF = 1e9;
+constexpr uint64_t kNsPerSecond = 1'000'000'000;
 constexpr double kBytesPerMib = 1024.0 * 1024.0;
-/** One frame in so many is among the lowest 1 percent. */
-constexpr size_t kLowShare = 100;
-/** Room for the report line and for one number in it. */
-constexpr size_t kLineBytes = 384;
-constexpr size_t kNumberBytes = 32;
+/** Room for the report line. */
+constexpr size_t kLineBytes = 512;
 
-/** The rate of a frame time. */
-double rate_of(double frame_ns) {
-    return frame_ns > 0.0 ? kNsPerSecondF / frame_ns : 0.0;
-}
-
-/** The mean of the longest 1 percent of the frame times, at least one. */
-double low_mean(std::vector<uint64_t> frame_ns) {
-    const size_t count = (frame_ns.size() + kLowShare - 1) / kLowShare;
-    const auto end = frame_ns.begin() + static_cast<std::ptrdiff_t>(count);
-    std::partial_sort(frame_ns.begin(), end, frame_ns.end(), std::greater<>());
-    return std::accumulate(frame_ns.begin(), end, 0.0) / double(count);
-}
-
-/** Writes a number, or that there is none. */
-std::array<char, kNumberBytes> number_text(const std::optional<double> &number) {
-    std::array<char, kNumberBytes> text{"unavailable"};
-    if (number) {
-        motech_text_message(text.data(), text.size(), "%.3f", *number);
-    }
-    return text;
+/** The peak memory as the harness asks for it. */
+uint64_t harness_peak_bytes() {
+    return process_peak_ram_bytes().value_or(0);
 }
 } // namespace
 
@@ -65,43 +40,32 @@ void BenchmarkRun::frame(uint64_t at_ns, uint64_t cpu_ns, std::optional<uint64_t
     }
 }
 
-/** Sums the frame times up. */
-std::optional<BenchmarkResult> BenchmarkRun::result(std::optional<uint64_t> peak_ram_bytes) const {
-    if (frame_ns_.empty()) {
+/** Sums the frame times up with the harness and adds what the run and the host measured. */
+std::optional<MoTechTinyNumbers>
+BenchmarkRun::result(std::optional<uint64_t> peak_ram_bytes) const {
+    std::vector<uint64_t> sorted = frame_ns_;
+    MoTechTinyNumbers out{};
+    if (!motech_tiny_sum(sorted.data(), sorted.size(), &out)) {
         return std::nullopt;
     }
-    const FrameStats stats = frame_stats(frame_ns_);
-    const double frames = double(frame_ns_.size());
-    const double total = std::accumulate(frame_ns_.begin(), frame_ns_.end(), 0.0);
-    BenchmarkResult out;
-    out.frames = frame_ns_.size();
-    out.min_fps = rate_of(double(stats.max));
-    out.average_fps = rate_of(total / frames);
-    out.low_fps = rate_of(low_mean(frame_ns_));
-    out.p50_ms = double(stats.p50) / kNsPerMillisecondF;
-    out.p95_ms = double(stats.p95) / kNsPerMillisecondF;
-    out.p99_ms = double(stats.p99) / kNsPerMillisecondF;
-    out.cpu_ms = double(last_cpu_ - first_cpu_) / frames / kNsPerMillisecondF;
-    if (gpu_frames_ > 0) {
+    out.cpu_ms = double(last_cpu_ - first_cpu_) / double(out.frames) / kNsPerMillisecondF;
+    out.has_gpu = gpu_frames_ > 0;
+    if (out.has_gpu) {
         out.gpu_ms = double(gpu_ns_) / double(gpu_frames_) / kNsPerMillisecondF;
     }
+    out.has_peak = peak_ram_bytes.has_value();
     if (peak_ram_bytes) {
-        out.peak_ram_mib = double(*peak_ram_bytes) / kBytesPerMib;
+        out.peak_mib = double(*peak_ram_bytes) / kBytesPerMib;
     }
     return out;
 }
 
-/** Writes every number under its name. */
-std::string benchmark_line(const BenchmarkResult &r) {
-    const auto gpu = number_text(r.gpu_ms);
-    const auto ram = number_text(r.peak_ram_mib);
+/** Writes the line of the harness. */
+std::string benchmark_line(const MoTechTinyNumbers &numbers) {
     std::array<char, kLineBytes> line{};
-    motech_text_message(line.data(), line.size(),
-                        "benchmark: frames=%zu min_fps=%.2f average_fps=%.2f low1_fps=%.2f "
-                        "frame_ms p50=%.3f p95=%.3f p99=%.3f cpu_ms=%.3f gpu_ms=%s "
-                        "peak_ram_mib=%s\n",
-                        r.frames, r.min_fps, r.average_fps, r.low_fps, r.p50_ms, r.p95_ms, r.p99_ms,
-                        r.cpu_ms, gpu.data(), ram.data());
+    if (!motech_tiny_report(&numbers, nullptr, line.data(), line.size())) {
+        throw std::logic_error("The benchmark report cannot be written");
+    }
     return line.data();
 }
 
@@ -111,7 +75,7 @@ uint64_t process_cpu_ns() {
     if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &now) != 0) {
         return 0;
     }
-    return uint64_t(now.tv_sec) * uint64_t(kNsPerSecondF) + uint64_t(now.tv_nsec);
+    return uint64_t(now.tv_sec) * kNsPerSecond + uint64_t(now.tv_nsec);
 }
 
 /** Asks the kernel for the peak, which Linux counts in KiB. */
@@ -126,5 +90,14 @@ std::optional<uint64_t> process_peak_ram_bytes() {
     }
     return uint64_t(usage.ru_maxrss) * kUnit;
 #endif
+}
+
+/** Leaves the peak out where the host does not tell it, and always the load. */
+MoTechTinyHost benchmark_host() {
+    MoTechTinyHost host{};
+    host.now_ns = monotonic_ns;
+    host.cpu_ns = process_cpu_ns;
+    host.peak_bytes = process_peak_ram_bytes() ? harness_peak_bytes : nullptr;
+    return host;
 }
 } // namespace dfs::sys

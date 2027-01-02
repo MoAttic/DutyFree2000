@@ -58,14 +58,14 @@ int main(int argc, char **argv) {
         }
     }
     try {
-        const df::TinyBenchRun run = df::run_tiny_bench(bench);
+        const MoTechTinyResult run = df::run_tiny_bench(bench);
         dfs_write_text(stdout,
                        "tiny: renderer=software output=%dx%d scale=%d%% threads=%u triangles=%llu "
                        "pictures=%016llx\n",
                        bench.output.w, bench.output.h, bench.scale_percent, bench.threads,
                        static_cast<unsigned long long>(run.triangles),
                        static_cast<unsigned long long>(run.pictures));
-        dfs_write_text(stdout, "%s", dfs::sys::benchmark_line(run.result).c_str());
+        dfs_write_text(stdout, "%s", dfs::sys::benchmark_line(run.numbers).c_str());
         return 0;
     } catch (const std::exception &error) {
         dfs_write_text(stderr, "df_tiny_bench: %s\n", error.what());
