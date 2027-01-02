@@ -145,10 +145,11 @@ bool world_space(const GsDraw &draw) {
 
 bool light_sprite(const GsDraw &draw) {
     const GsPixelState &s = draw.state;
-    const bool adds =
-        s.abe && s.ab_a == kTermSource && s.ab_b == kTermZero && s.ab_d == kTermDestination;
+    const bool whole_source = s.ab_a == kTermSource && s.ab_b == kTermZero;
+    const bool adds = s.abe && whole_source && s.ab_d == kTermDestination;
     const bool textured = draw.kind == GsPrimitive::Sprite && draw.texture.enabled;
-    return textured && adds && draw.target.zmsk && in_front(draw);
+    const bool over_all = draw.target.zmsk && in_front(draw);
+    return textured && adds && over_all;
 }
 
 void narrow(std::span<MoTechGpuVertex> vertices, const FlatBox &box, float kept) {
