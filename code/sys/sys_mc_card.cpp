@@ -9,8 +9,8 @@ namespace {
 /** Mode bits that setinfo may change and keep. */
 constexpr unsigned kModeKeepMask = 0x8030;
 constexpr unsigned kModeSetMask = 0x7fcf;
-/** Fields that setinfo may change. */
-constexpr unsigned kSetMode = 1, kSetCreated = 2, kSetModified = 4;
+/** Field mask bits of setinfo, as the PS2 sceMcSetFileInfo defines them. */
+constexpr unsigned kSetCreated = 1, kSetModified = 2, kSetMode = 4;
 /** Open flags of the guest library. */
 constexpr unsigned kOpenReadWrite = 3;
 constexpr unsigned kOpenDirectory = 0x40;

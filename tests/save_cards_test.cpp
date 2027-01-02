@@ -17,7 +17,7 @@ namespace save = dfs::sys::save;
 const std::string folder = "/cards";
 
 /** The places in an entry of a listing and in the block of setinfo. */
-constexpr size_t kSize = 16, kMode = 20, kName = 32, kDates = 16;
+constexpr size_t kModified = 8, kSize = 16, kMode = 20, kName = 32, kDates = 16;
 
 mc::Card &first() {
     return *save::card(0, 0);
@@ -79,8 +79,41 @@ void file_calls() {
     CHECK(first().setinfo("/BESLUS-TEST/renamed", 7, info.data()) == 0);
     CHECK(open("/BESLUS-TEST/renamed", 2) < 0);
     info[kMode] = 0x97;
-    CHECK(first().setinfo("/BESLUS-TEST/renamed", 1, info.data()) == 0);
+    CHECK(first().setinfo("/BESLUS-TEST/renamed", 4, info.data()) == 0);
     CHECK(std::memcmp(list("/BESLUS-TEST/*")[0].data(), info.data(), kDates) == 0);
+}
+
+/** A new save folder takes the attributes of the game, keeps its dates and then takes a new
+ *  modified time. All of it is still there, with the save inside, when the card goes back in. */
+void folder_info() {
+    CHECK(first().format(true) == 0);
+    CHECK(open("/BESLUS-TEST", save::kMakeFolder) == 0);
+    const int file = open("/BESLUS-TEST/data", 0x203);
+    const std::array<uint8_t, 4> data = {'s', 'a', 'v', 'e'};
+    CHECK(first().write(file, {}, data) == 4 && first().close(file) == 0);
+    const auto fresh = list("/*")[0];
+
+    // The block of the game names attributes only, so its empty dates must not arrive.
+    std::array<uint8_t, 64> info{};
+    info[kMode] = 0x2f;
+    CHECK(first().setinfo("/BESLUS-TEST", 4, info.data()) == 0);
+    const auto guarded = list("/*")[0];
+    CHECK(mode_of(guarded) == 0x802f);
+    CHECK(std::memcmp(guarded.data(), fresh.data(), kDates) == 0);
+
+    const std::array<uint8_t, 8> modified = {0, 13, 31, 11, 5, 6, 0xe9, 7};
+    std::memcpy(info.data() + kModified, modified.data(), modified.size());
+    info[kMode] = 0;
+    CHECK(first().setinfo("/BESLUS-TEST", 2, info.data()) == 0);
+    CHECK(save::insert(false, false) && save::insert(true, false));
+    const auto stored = list("/*")[0];
+    CHECK(mode_of(stored) == 0x802f);
+    CHECK(std::memcmp(stored.data(), fresh.data(), kModified) == 0);
+    CHECK(std::memcmp(stored.data() + kModified, modified.data(), modified.size()) == 0);
+
+    std::array<uint8_t, 4> read{};
+    const int again = open("/BESLUS-TEST/data", 1);
+    CHECK(first().read(again, read) == 4 && read == data && first().close(again) == 0);
 }
 
 /** Refused paths, deletion and the format calls. */
@@ -152,5 +185,6 @@ int main(int argc, char **argv) {
     run("two cards", two_cards);
     run("ejected cards", ejected_cards);
     run("failed mount", failed_mount);
+    run("folder info", folder_info);
     return test_finish();
 }
