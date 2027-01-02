@@ -4,6 +4,8 @@
 #include "sys_report.h"
 #include "sys_time.h"
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <mutex>
 #include <stdexcept>
@@ -47,7 +49,7 @@ void close_clock(ThreadClock clock) {
 }
 
 /** Reads the clock of a live thread. */
-uint64_t read_clock(ThreadClock clock) {
+uint64_t read_clock(ThreadClock clock) noexcept {
     FILETIME created, ended, kernel, user;
     return GetThreadTimes(clock, &created, &ended, &kernel, &user) ? windows_time(kernel, user) : 0;
 }
@@ -70,11 +72,13 @@ ThreadClock own_clock() {
 /** A thread clock of POSIX holds nothing. */
 void close_clock(ThreadClock) {}
 
-/** Reads a processor clock. */
-uint64_t read_clock(ThreadClock clock) {
+/** Reads a processor clock. The clock of a live thread always reads, so a failure ends the program,
+ *  also while a thread ends, where nothing may be thrown. */
+uint64_t read_clock(ThreadClock clock) noexcept {
     timespec at{};
     if (clock_gettime(clock, &at) != 0) {
-        throw std::runtime_error("Cannot read the clock of a thread");
+        std::perror("Cannot read the clock of a thread");
+        std::abort();
     }
     return uint64_t(at.tv_sec) * kNsPerSecond + uint64_t(at.tv_nsec);
 }
@@ -112,6 +116,9 @@ template <class Row> Roles<Row> &roles() {
 struct ThreadRole::Row {
     std::string role;
     ThreadClock clock;
+    /** The time of the ended threads of its role, which exists from the start of the thread so that
+     *  its end allocates nothing. */
+    uint64_t *ended = nullptr;
 };
 
 /** Names the thread and enters it into the table. */
@@ -119,6 +126,7 @@ ThreadRole::ThreadRole(const char *role) : row_(std::make_unique<Row>(Row{role, 
     show_name(role);
     auto &table = roles<Row>();
     const std::lock_guard guard(table.lock);
+    row_->ended = &table.ended.try_emplace(row_->role, 0).first->second;
     table.live.push_back(row_.get());
 }
 
@@ -126,7 +134,7 @@ ThreadRole::ThreadRole(const char *role) : row_(std::make_unique<Row>(Row{role, 
 ThreadRole::~ThreadRole() {
     auto &table = roles<Row>();
     const std::lock_guard guard(table.lock);
-    table.ended[row_->role] += read_clock(row_->clock);
+    *row_->ended += read_clock(row_->clock);
     std::erase(table.live, row_.get());
     close_clock(row_->clock);
 }

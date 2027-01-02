@@ -130,8 +130,7 @@ void add_shown(Shapes &out, Mesh mesh) {
 
 /** Adds a chunk to a mesh. A vertex that no triangle uses is not shown, since an editor drops it.
  */
-void add_chunk(File file, const ObChunk &chunk, Mesh &mesh) {
-    const ObGeometry &from = mesh.strips->from;
+void add_chunk(File file, const ObGeometry &from, const ObChunk &chunk, Mesh &mesh) {
     std::vector<ObTriangle> triangles;
     std::map<uint32_t, uint32_t> used;
     visit_triangles(file, from, chunk, [&](const ObTriangle &t) {
@@ -179,7 +178,7 @@ void add_model(File file, uint32_t header, const std::string &room, uint32_t rec
             throw std::runtime_error("A part of the disc has strips and no places");
         }
         for (const ObChunk &chunk : mesh.strips->chunks) {
-            add_chunk(file, chunk, mesh);
+            add_chunk(file, mesh.strips->from, chunk, mesh);
         }
         add_shown(out, std::move(mesh));
     }

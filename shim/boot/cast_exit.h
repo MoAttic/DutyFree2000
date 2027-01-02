@@ -47,9 +47,14 @@ class ExitShow {
     const CastMember &member() const {
         return *member_;
     }
+    /** How that character leaves. */
+    const CastExit &exit() const {
+        return *exit_;
+    }
 
   private:
     std::shared_ptr<const CastMember> member_;
+    const CastExit *exit_; /**< The exit inside member_. */
     const MoTechClip *clip_;
     df::level::BodyPoser poser_;
 };

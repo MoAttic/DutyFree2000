@@ -38,7 +38,7 @@ static constexpr uint32_t kBuildSteps = 3;
 static constexpr std::array<float, kBuildSteps> kBuildStarts = {kPackShare, 0.88f, 0.94f};
 /** Where the music starts in the first of them, which ends with it. */
 static constexpr float kMusicStart = 0.56f;
-static constexpr uint64_t kMiB = 1024 * 1024;
+static constexpr uint64_t kMiB = uint64_t{1024} * 1024;
 
 /** The whole mebibytes that hold a number of bytes. */
 static uint32_t mebibytes(uint64_t bytes) {

@@ -188,11 +188,19 @@ struct Filling {
     std::vector<uint32_t> corners; /**< The vertices of the strips. */
 };
 
+/** The strips of a part. Only a mesh with strips is drawn anew. */
+const ObSet &set_of(const Redrawn &part) {
+    if (!part.mesh->strips) {
+        throw std::logic_error("A part without strips cannot be drawn anew");
+    }
+    return *part.mesh->strips;
+}
+
 /** Builds the bytes of one part. */
 class Builder {
   public:
     Builder(std::span<const uint8_t> file, const Redrawn &part)
-        : file_(file), part_(part), set_(*part.mesh->strips) {
+        : file_(file), part_(part), set_(set_of(part)) {
         std::map<int32_t, std::vector<ObTriangle>> by_slot;
         for (const auto &[slot, t] : part.triangles) {
             by_slot[slot].push_back({welded(t[0]), welded(t[1]), welded(t[2])});
@@ -352,7 +360,7 @@ void redraw(std::vector<uint8_t> &file, const Shapes &shapes, std::span<const Ra
     }
     space.clear(file);
     for (const Redrawn &part : parts) {
-        const ObSet &set = *part.mesh->strips;
+        const ObSet &set = set_of(part);
         put_word(file, set.record + kObPartChunks + set.set * kWord, 0);
     }
     std::ranges::stable_sort(blocks, std::ranges::greater{},

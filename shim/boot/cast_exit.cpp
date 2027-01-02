@@ -33,11 +33,19 @@ MoTechQuat turn_about(MoTechVec3 axis, float radians) {
     return {part.x, part.y, part.z, std::cos(half)};
 }
 
+/** The exit of a character, which only one that leaves its own way has. */
+const CastExit &exit_of(const CastMember &member) {
+    if (!member.exit) {
+        throw std::runtime_error("it has no exit");
+    }
+    return *member.exit;
+}
+
 /** The clip of the exit of a character. */
-const MoTechClip *clip_of(const CastMember &member) {
-    const MoTechClip *clip = motech_clips_find(&*member.clips, member.exit->plan.move);
+const MoTechClip *clip_of(const CastMember &member, const CastExit &exit) {
+    const MoTechClip *clip = motech_clips_find(&*member.clips, exit.plan.move);
     if (clip == nullptr) {
-        throw std::runtime_error(std::string("its exit plays ") + member.exit->plan.move +
+        throw std::runtime_error(std::string("its exit plays ") + exit.plan.move +
                                  ", which it does not have");
     }
     return clip;
@@ -105,11 +113,11 @@ std::vector<PropMesh> prop_meshes(const MoTechModel &model) {
 }
 
 ExitShow::ExitShow(std::shared_ptr<const CastMember> member, const BodyPose &rest)
-    : member_(std::move(member)), clip_(clip_of(*member_)),
+    : member_(std::move(member)), exit_(&exit_of(*member_)), clip_(clip_of(*member_, *exit_)),
       poser_(*member_->rig, member_->doll, rest) {}
 
 ExitFrame ExitShow::at(float seconds) const {
-    const MoTechSelectExit &plan = member_->exit->plan;
+    const MoTechSelectExit &plan = exit_->plan;
     const MoTechSelectExitPose now = motech_select_exit_at(&plan, seconds);
     const float size = poser_.size();
     const MoTechPose root{
@@ -125,7 +133,7 @@ ExitFrame ExitShow::at(float seconds) const {
     // and a crank keeps step with its legs.
     const MoTechPose prop = figure::within(
         root, {motech_vec3_scale(plan.prop_position, out.scale), plan.prop_rotation});
-    const MoTechModel &model = *member_->exit->prop;
+    const MoTechModel &model = *exit_->prop;
     for (size_t i = 0; i < model.node_count; ++i) {
         const MoTechModelNode &node = model.nodes[i];
         const MoTechPose &above = node.parent < 0 ? prop : out.nodes.at(size_t(node.parent));
@@ -149,7 +157,7 @@ void ExitStage::upload(Act &act) {
     act.prop = {};
     act.prop.epoch = renderer::registry_epoch();
     const CastMember &member = act.show.member();
-    const MoTechModel &model = *member.exit->prop;
+    const MoTechModel &model = *act.show.exit().prop;
     for (const PropMesh &mesh : prop_meshes(model)) {
         renderer::MaterialDef look;
         look.texture = texture_of(member, model.materials[mesh.material]);
@@ -185,8 +193,7 @@ void ExitStage::pose(const GameStage &stage) {
 uint64_t ExitStage::draw(const GameStage &stage) {
     const auto at = acts_.find(stage.row);
     const auto posed = stands_.find(stage.object);
-    const bool stands = posed != stands_.end() && posed->second.has_value();
-    if (at == acts_.end() || !stage.seen || !stands) {
+    if (at == acts_.end() || !stage.seen || posed == stands_.end() || !posed->second) {
         return 0;
     }
     const Affine &stand = *posed->second;

@@ -4,7 +4,7 @@
 #include "host.h"
 #include <algorithm>
 #include <cstdint>
-#include <cstdio>
+#include <format>
 #include <iterator>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
@@ -91,9 +91,7 @@ nlohmann::json data_texts(const df::Elf &elf) {
     }
     auto texts = nlohmann::json::object();
     for (const auto &[address, text] : elf.terminated_strings(*data)) {
-        char key[sizeof "0x00000000"];
-        std::snprintf(key, sizeof key, "0x%08x", address);
-        texts[key] = utf8(text);
+        texts[std::format("0x{:08x}", address)] = utf8(text);
     }
     return texts;
 }

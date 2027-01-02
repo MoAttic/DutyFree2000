@@ -244,7 +244,11 @@ size_t record_bytes(std::span<const Member> members) {
 }
 
 Record take_records(std::span<const uint8_t> &rest, size_t count, std::span<const Member> members) {
-    if (count > rest.size() / record_bytes(members)) {
+    const size_t bytes = record_bytes(members);
+    if (bytes == 0) {
+        throw std::logic_error("A record has no bytes");
+    }
+    if (count > rest.size() / bytes) {
         throw std::runtime_error("The file ends early");
     }
     Record list = Record::array();

@@ -329,11 +329,13 @@ std::optional<MoTechLight> find_sun(const Scene &scene, const Shade &shade) {
     for (uint32_t i = 0; i < kSkyWays; ++i) {
         attempt(sky_way(i, kSkyWays));
     }
-    for (float turn = kFirstTurn; turn > kLastTurn; turn /= 2.0f) {
+    float turn = kFirstTurn;
+    while (turn > kLastTurn) {
         const MoTechVec3 middle = best.way;
         for (uint32_t i = 0; best.share > 0 && i < kTurns; ++i) {
             attempt(beside(middle, turn, static_cast<float>(i) * kFullTurn / float{kTurns}));
         }
+        turn /= 2.0f;
     }
     if (best.share < kLeastShare) {
         return std::nullopt;

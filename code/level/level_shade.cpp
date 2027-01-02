@@ -70,6 +70,20 @@ Point unit(const Point &v) {
     return {v[0] / length, v[1] / length, v[2] / length};
 }
 
+/** Narrows the part of a ray from near to far to what lies between the planes low and high across
+ *  one axis, along which the ray starts at start and moves by way. False for a ray that runs beside
+ *  the planes and outside them. */
+bool narrow(float low, float high, float start, float way, float &near, float &far) {
+    if (way == 0.0f) {
+        return start >= low && start <= high;
+    }
+    const float one = (low - start) / way;
+    const float other = (high - start) / way;
+    near = std::max(near, std::min(one, other));
+    far = std::min(far, std::max(one, other));
+    return true;
+}
+
 } // namespace
 
 /** The smallest box around some triangles. */
@@ -136,16 +150,9 @@ bool Shade::blocks(const MoTechVec3 &from, const MoTechVec3 &toward) const {
     const auto enters = [&start, &way](const Box &box) {
         float near = 0.0f, far = std::numeric_limits<float>::max();
         for (uint32_t a = 0; a < kAxes; ++a) {
-            if (way[a] == 0.0f) {
-                if (start[a] < box.low[a] || start[a] > box.high[a]) {
-                    return false;
-                }
-                continue;
+            if (!narrow(box.low[a], box.high[a], start[a], way[a], near, far)) {
+                return false;
             }
-            const float one = (box.low[a] - start[a]) / way[a];
-            const float other = (box.high[a] - start[a]) / way[a];
-            near = std::max(near, std::min(one, other));
-            far = std::min(far, std::max(one, other));
         }
         return near <= far;
     };

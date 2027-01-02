@@ -85,9 +85,8 @@ OpenFile open_moves(std::span<const uint8_t> disc) {
 /** The animation of a glb file. */
 std::vector<uint8_t> close_moves(std::span<const uint8_t> open, std::string_view note) {
     size_t size = 0;
-    const char *const end = note.data() + note.size();
-    const auto read = std::from_chars(note.data(), end, size);
-    if (read.ec != std::errc{} || read.ptr != end) {
+    const auto read = std::from_chars(note.data(), note.data() + note.size(), size);
+    if (read.ec != std::errc{} || read.ptr != note.data() + note.size()) {
         throw std::runtime_error("The note of the animation is unknown");
     }
     return close_animation(open, size);
