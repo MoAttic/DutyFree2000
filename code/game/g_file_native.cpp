@@ -140,8 +140,8 @@ uint32_t seek_entry(GuestCall &c, uint32_t name) {
     }
     char key[kPackNameLetters] = {};
     std::memcpy(key, text.data(), std::min<size_t>(text.size(), kPackNameLetters));
-    const auto packs = c.sword(g.numpackfiles);
-    for (int i = 0; i < packs; ++i) {
+    const auto packs = static_cast<uint32_t>(std::max(0, c.sword(g.numpackfiles)));
+    for (uint32_t i = 0; i < packs; ++i) {
         const uint32_t pack = c.word(g.packfiles + i * kWordBytes);
         if (const uint32_t found = seek_in_pack(c, *c.memory<PackFile>(pack), key)) {
             c.slot(g.remember) = found;
