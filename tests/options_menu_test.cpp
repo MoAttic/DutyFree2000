@@ -133,8 +133,8 @@ static void every_page_fits() {
         assert(menu_layout(MenuPart::Tab, 0, 640, 480, false).place(menu.rows()).size() == links);
         menu.step(OptionsKey::Right);
     }
-    // The field table, the 11 rows of the audio table and 24 rows that are in neither.
-    assert(pages == 21 && rows == options_fields().size() + 11 + 24);
+    // The field table, the 11 rows of the audio table and 26 rows that are in neither.
+    assert(pages == 21 && rows == options_fields().size() + 11 + 26);
     menu.step(OptionsKey::Back);
     assert(!menu.open() && settings.requests == 0);
 }
