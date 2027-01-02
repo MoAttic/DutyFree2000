@@ -4,9 +4,12 @@
 #pragma once
 #include "iop/cd.h"
 #include "qcommon/com_mod.h"
+#include "qcommon/com_pack.h"
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace dfs {
 
