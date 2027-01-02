@@ -38,8 +38,11 @@ constexpr uint64_t kMostSettleNs = 2'000'000'000;
 constexpr double kSecondNs = 1e9;
 /** The rows of a screen that repairs: the lost pack, the disc and the disc it keeps. */
 constexpr size_t kRepairRows = 3;
-/** The most bytes of a sound of the disc. */
-constexpr size_t kMostSoundBytes = size_t{4} * 1024 * 1024;
+/** The bytes of a mebibyte. */
+constexpr size_t kBytesPerMiB = size_t{1} << 20;
+/** The most mebibytes of a sound of the disc. */
+constexpr size_t kMostSoundMiB = 4;
+constexpr size_t kMostSoundBytes = kMostSoundMiB * kBytesPerMiB;
 
 /** What the file dialog answered. The callback may run on another thread. */
 struct Picked {

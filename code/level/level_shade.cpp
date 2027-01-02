@@ -70,17 +70,23 @@ Point unit(const Point &v) {
     return {v[0] / length, v[1] / length, v[2] / length};
 }
 
-/** Narrows the part of a ray from near to far to what lies between the planes low and high across
- *  one axis, along which the ray starts at start and moves by way. False for a ray that runs beside
- *  the planes and outside them. */
-bool narrow(float low, float high, float start, float way, float &near, float &far) {
+/** The part of a ray that lies from near to far along its way. */
+struct Stretch {
+    float near = 0.0f;
+    float far = std::numeric_limits<float>::max();
+};
+
+/** Narrows a stretch to what lies between the planes low and high across one axis, along which the
+ *  ray starts at start and moves by way. False for a ray that runs beside the planes and outside
+ *  them. */
+bool narrow(float low, float high, float start, float way, Stretch &inside) {
     if (way == 0.0f) {
         return start >= low && start <= high;
     }
     const float one = (low - start) / way;
     const float other = (high - start) / way;
-    near = std::max(near, std::min(one, other));
-    far = std::min(far, std::max(one, other));
+    inside.near = std::max(inside.near, std::min(one, other));
+    inside.far = std::min(inside.far, std::max(one, other));
     return true;
 }
 
@@ -148,13 +154,13 @@ Shade::Shade(std::span<const MoTechLightSurface> surfaces) {
 bool Shade::blocks(const MoTechVec3 &from, const MoTechVec3 &toward) const {
     const Point start = point_of(from), way = point_of(toward);
     const auto enters = [&start, &way](const Box &box) {
-        float near = 0.0f, far = std::numeric_limits<float>::max();
+        Stretch inside;
         for (uint32_t a = 0; a < kAxes; ++a) {
-            if (!narrow(box.low[a], box.high[a], start[a], way[a], near, far)) {
+            if (!narrow(box.low[a], box.high[a], start[a], way[a], inside)) {
                 return false;
             }
         }
-        return near <= far;
+        return inside.near <= inside.far;
     };
     std::array<uint32_t, kMaxDepth> waiting{};
     size_t count = 1;
