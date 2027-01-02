@@ -288,6 +288,8 @@ struct JoyVectors : NativeVectors {
             const GameLookTurn turn = game_take_look(controller);
             return turn.yaw == yaw && turn.pitch == pitch;
         };
+        (void)game_take_look(0); // the cases before took no turn, so the seats are old
+        (void)game_take_look(4);
         game_feed_pad(0, turned);
         game_feed_pad(0, turned);
         game_feed_pad(1, turned);

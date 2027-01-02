@@ -43,6 +43,8 @@ constexpr float kLowerHalfScale = 0.0078125f, kUpperHalfSteps = 127.0f;
 /** The presses that count for a button code, and the buttons that one keeps. */
 constexpr uint32_t kCodePresses = 0xf0f0, kCodeButtons = 0xf0ff;
 constexpr uint32_t kCodes = 6;
+/** The flags of the last three button codes. */
+constexpr uint32_t kFourthCodeFlag = 3, kFifthCodeFlag = 4, kLastCodeFlag = kCodes - 1;
 /** The sounds of a flag that goes on and off. */
 constexpr uint32_t kSoundOn = 140, kSoundOff = 142;
 
@@ -240,17 +242,17 @@ void JoyUnit::setcheat2() {
 
 /** Flips flag 3, for the fourth button code. */
 void JoyUnit::setcheat3() {
-    flipFlag(3);
+    flipFlag(kFourthCodeFlag);
 }
 
 /** Flips flag 4, for the fifth button code. */
 void JoyUnit::setcheat4() {
-    flipFlag(4);
+    flipFlag(kFifthCodeFlag);
 }
 
 /** Flips flag 5, for the last button code. */
 void JoyUnit::setcheat5() {
-    flipFlag(kCodes - 1);
+    flipFlag(kLastCodeFlag);
 }
 
 /** Returns the number of controllers that are plugged in. */

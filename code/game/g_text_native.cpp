@@ -3,6 +3,7 @@
 // first American release has no accents, so a byte above 127 is a letter of its own there.
 #include "g_text_native.h"
 #include "g_text_draw.h"
+#include "sys/sys_display_modes.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -42,9 +43,13 @@ constexpr std::array<FontFile, kFonts> kFontFiles = {{
     {"host0:textures/misc/squarefont.qpm", 3, 104},
     {"host0:textures/misc/itckabelfont.qpm", 4, 144},
 }};
-constexpr uint32_t kNewsFile = 1, kSquareFile = 3;
+/** The places of the files in that list. */
+enum FontFileIndex : uint32_t { kSmallFile, kNewsFile, kLargeFile, kSquareFile, kKabelFile };
 /** The order in which each edition asks for the files, which the disc reads them in. */
-constexpr std::array<uint32_t, kFonts> kLoadOrder = {0, 1, 3, 2, 4}, kEarlyOrder = {0, 1, 2, 3, 4};
+constexpr std::array<uint32_t, kFonts> kLoadOrder = {kSmallFile, kNewsFile, kSquareFile, kLargeFile,
+                                                     kKabelFile},
+                                       kEarlyOrder = {kSmallFile, kNewsFile, kLargeFile,
+                                                      kSquareFile, kKabelFile};
 /** The level that leaves out the fonts of a match. */
 constexpr int32_t kSmallFontLevel = 104;
 /** Where a preload record holds the texture that it loaded. */
@@ -54,7 +59,6 @@ constexpr uint32_t kEarlyFirstFont = 1;
 
 /** The dither matrix of text. */
 constexpr int32_t kTextDither = 2;
-constexpr int32_t kScreenWidth = 640;
 
 /** A font above this height takes the large accents and hangs its button pictures lower. */
 constexpr int32_t kSmallFontHeight = 12;
@@ -118,8 +122,9 @@ uint32_t TextUnit::fontPath(uint32_t file) const {
 }
 
 bool TextUnit::usesFont(uint32_t file) const {
-    const bool always = file <= kNewsFile || (file == kSquareFile && !globals.earlyUS);
-    return always || sword(globals.level) != kSmallFontLevel;
+    const bool always = file == kSmallFile || file == kNewsFile;
+    const bool late_square = file == kSquareFile && !globals.earlyUS;
+    return always || late_square || sword(globals.level) != kSmallFontLevel;
 }
 
 /** Asks for the font textures of a level. */
@@ -419,7 +424,7 @@ void TextUnit::print(int32_t &left, int32_t &top, uint32_t at, uint32_t colour) 
             y += font().height >> shrink();
             continue;
         }
-        if (x >= kScreenWidth || y >= bottom) {
+        if (x >= dfs::sys::kConsoleFrameWidth || y >= bottom) {
             break;
         }
         x = byte == '^' ? printPicture(x, y, code(++at)) : printLetter(x, y, at, colour);

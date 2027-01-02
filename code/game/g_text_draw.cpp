@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "g_text_draw.h"
 #include "g_memdb_native.h"
+#include "sys/sys_display_modes.h"
 #include <cstddef>
 
 namespace {
@@ -41,7 +42,6 @@ constexpr int32_t kUnchanged = -1;
 
 /** The middle of the GS plane, and the steps that the GS counts in a pixel and in a texel. */
 constexpr int32_t kPlaneCentre = 2048, kSteps = 16, kHalfTexel = kSteps / 2;
-constexpr int32_t kScreenWidth = 640;
 /** The depth in front of everything. */
 constexpr uint32_t kNearest = 0xffffffffu;
 constexpr unsigned kRedShift = 24, kGreenShift = 16, kBlueShift = 8;
@@ -116,9 +116,10 @@ void text_draw_quad(GuestCall &call, const TextQuad &quad) {
         .colour = {quad.colour >> kRedShift, (quad.colour >> kGreenShift) & kByteMask,
                    (quad.colour >> kBlueShift) & kByteMask, quad.colour & kByteMask},
         .uv0 = {quad.u0 * kSteps + kHalfTexel, quad.v0 * kSteps + kHalfTexel, 0, 0},
-        .xyz0 = {plane(quad.x0, kScreenWidth), plane(quad.y0, height), kNearest, 0},
+        .xyz0 = {plane(quad.x0, dfs::sys::kConsoleFrameWidth), plane(quad.y0, height), kNearest, 0},
         .uv1 = {quad.u1 * kSteps + kHalfTexel, quad.v1 * kSteps + kHalfTexel, 0, 0},
-        .xyz1 = {plane(quad.x1, kScreenWidth), plane(quad.y1, height), kNearest, 0}};
+        .xyz1 = {plane(quad.x1, dfs::sys::kConsoleFrameWidth), plane(quad.y1, height), kNearest,
+                 0}};
     append(call, call.globals.texrect_begin, kBeginQuadwords);
     append(call, packet, kQuadQuadwords);
     append(call, call.globals.texrect_end, kEndQuadwords);
