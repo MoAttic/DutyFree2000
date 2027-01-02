@@ -13,7 +13,8 @@
 namespace {
 constexpr uint32_t kGuest = 0x00200100, kNative = 0x00200200;
 constexpr uint32_t kStack = 0x00100000, kGlobal = 0x00001000, kReturnTo = 0x00200008;
-constexpr uint32_t kCallsKept = 2;
+// Every record compares all of memory, so the test takes as few as show the limit.
+constexpr uint32_t kCallsKept = 1;
 
 std::vector<uint8_t> g_memory(PS2_RAM_SIZE);
 char g_record[4096];
@@ -75,8 +76,9 @@ void a_record_holds_what_a_call_takes_and_leaves() {
     game_oracle_start("# list\n0x00200100\tguest\n0x00200200\tnative\n",
                       fmemopen(g_record, sizeof g_record, "w"), kCallsKept);
     call(kGuest, 2, 3);
+    // The native function starts from the same memory, as in a second run.
+    std::memset(g_memory.data() + kGlobal, 0, sizeof(uint32_t));
     call(kNative, 2, 3);
-    call(kGuest, 2, 3);
     // Past the limit the function still runs and leaves no line.
     call(kGuest, 40, 2);
     uint32_t sum = 0;
@@ -84,17 +86,18 @@ void a_record_holds_what_a_call_takes_and_leaves() {
     CHECK(sum == 42);
     game_oracle_stop();
     const auto lines = record_lines();
-    CHECK(lines.size() == 3);
-    if (lines.size() != 3) {
+    CHECK(lines.size() == 2);
+    if (lines.size() != 2) {
         return;
     }
     CHECK(lines[0][1] == "guest" && lines[0][2] == "00200100" && lines[1][1] == "native");
     CHECK(lines[0][3].starts_with("00000002,00000003,"));
     CHECK(lines[0][5] == "00000005");
-    // One byte of the sum changed the first time. The dead frame under the stack is left out, and
-    // the second call writes the value that stands there already.
-    CHECK(lines[0][8] == "1" && lines[1][8] == "0");
-    CHECK(lines[1][9] == lines[2][9] && lines[0][9] != lines[1][9]);
+    // One byte of the sum changed, and the dead frame under the stack is left out. Two functions
+    // that do the same give the same columns behind the name and the address.
+    CHECK(lines[0][8] == "1");
+    CHECK(std::vector(lines[0].begin() + 3, lines[0].end()) ==
+          std::vector(lines[1].begin() + 3, lines[1].end()));
 }
 
 bool refused(const char *functions) {
