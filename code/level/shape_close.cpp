@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstddef>
 #include <map>
 #include <numeric>
 #include <optional>
@@ -194,7 +195,7 @@ class Reader {
     void add_index(const Json &attributes, size_t vertices, Given &out) const {
         const auto first = static_cast<uint32_t>(out.index.size());
         out.index.resize(first + vertices);
-        std::iota(out.index.begin() + first, out.index.end(), first);
+        std::iota(out.index.begin() + static_cast<std::ptrdiff_t>(first), out.index.end(), first);
         if (!attributes.contains("_INDEX")) {
             return;
         }

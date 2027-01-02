@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "open_pack.h"
 #include "open_export.h"
+#include <cstddef>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <utility>
@@ -107,9 +108,9 @@ std::vector<uint8_t> build_open_pack(std::string_view list, std::string_view nam
     const p4ck::Plan plan = plan_pack(name, planned);
     std::vector<uint8_t> out(plan.size);
     std::ranges::copy(plan.header, out.begin());
-    std::ranges::copy(plan.directory, out.begin() + plan.directory_at);
+    std::ranges::copy(plan.directory, out.begin() + static_cast<std::ptrdiff_t>(plan.directory_at));
     for (size_t i = 0; i < forms.size(); ++i) {
-        std::ranges::copy(forms[i], out.begin() + plan.offsets[i]);
+        std::ranges::copy(forms[i], out.begin() + static_cast<std::ptrdiff_t>(plan.offsets[i]));
     }
     return out;
 }

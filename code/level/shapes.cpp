@@ -73,7 +73,7 @@ uint32_t texture_bytes(File file, uint32_t at) {
         return 0;
     }
     try {
-        (void)qpm::parse(file.subspan(at, size));
+        (void)qpm::parse(file.subspan(at, static_cast<size_t>(size)));
     } catch (const std::runtime_error &) {
         return 0;
     }

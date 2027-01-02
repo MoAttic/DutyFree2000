@@ -3,6 +3,7 @@
 #include "editions.h"
 #include "host.h"
 #include "install.h"
+#include "level/bytes.h"
 #include "level/cursor_files.h"
 #include "level/level_export.h"
 #include "level/music_ogg.h"
@@ -59,7 +60,7 @@ std::string read_text(const fs::path &path) {
     if (!df::host::is_file(path)) {
         return {};
     }
-    std::string text(df::host::size(path), '\0');
+    std::string text(df::level::memory_size(df::host::size(path)), '\0');
     df::host::open_read(path)->read(text.data(), static_cast<std::streamsize>(text.size()));
     return text;
 }

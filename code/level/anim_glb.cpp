@@ -99,7 +99,7 @@ Layout layout_of(std::span<const uint8_t> file) {
         throw std::runtime_error("The animation of the disc has no keys or no tracks");
     }
     Layout out;
-    for (uint64_t key = 0; key < keys; ++key) {
+    for (size_t key = 0; key < keys; ++key) {
         out.keys.push_back(ob_record<uint32_t>(file, kHeaderBytes + key * kWord));
         if (key > 0 && out.keys[key] <= out.keys[key - 1]) {
             throw std::runtime_error("The keys of the animation do not follow one another");
@@ -416,7 +416,9 @@ uint32_t encoding_of(const Samples &samples) {
 std::vector<uint8_t> new_file(std::span<const uint8_t> old, const Layout &layout,
                               const std::vector<uint32_t> &keys,
                               const std::vector<Samples> &samples) {
-    const auto words = [&](uint64_t at, uint32_t bytes) { return old.subspan(at, bytes); };
+    const auto words = [&](uint64_t at, uint32_t bytes) {
+        return old.subspan(memory_size(at), bytes);
+    };
     std::vector<uint8_t> out;
     append(out, words(0, kHeaderBytes));
     const auto put_word = [&](uint64_t at, uint32_t word) {
@@ -430,7 +432,7 @@ std::vector<uint8_t> new_file(std::span<const uint8_t> old, const Layout &layout
     for (const uint32_t key : keys) {
         append(out, key);
     }
-    out.resize(aligned(out.size()));
+    out.resize(memory_size(aligned(out.size())));
     const uint64_t records = aligned(kHeaderBytes + layout.keys.size() * kWord);
     const auto count = static_cast<uint32_t>(keys.size());
     for (size_t t = 0; t < samples.size(); ++t) {
@@ -444,7 +446,7 @@ std::vector<uint8_t> new_file(std::span<const uint8_t> old, const Layout &layout
     for (const Samples &track : samples) {
         end = add_track(next, encoding_of(track), count, aligned(end));
     }
-    out.resize(aligned(end));
+    out.resize(memory_size(aligned(end)));
     put_all(out, next, samples, nullptr);
     return out;
 }

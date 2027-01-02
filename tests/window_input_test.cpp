@@ -295,7 +295,8 @@ void pads_and_the_mouse_reach_the_guest() {
 }
 
 /** On a turned picture a movement on the glass turns the view as the player sees it: the same
- *  right and up as on an upright one comes from right and down at 90 and from left and up at 270. */
+ *  right and up as on an upright one comes from right and down at 90 and from left and up at 270.
+ */
 void a_turned_picture_turns_the_mouse_movement() {
     for (const auto &[turns, dx, dy] :
          {std::tuple{1U, 400.0f, 400.0f}, std::tuple{3U, -400.0f, -400.0f}}) {

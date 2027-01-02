@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Screen Orientation on a desktop, through the renderer of the player: the saved turn of a launch,
-// each change from the console, and the pixels a turned show puts on the glass. The window calls are
-// wrapped at the link and the presenter records, so no SDL window, driver or disc is needed.
+// each change from the console, and the pixels a turned show puts on the glass. The window calls
+// are wrapped at the link and the presenter records, so no SDL window, driver or disc is needed.
 #include "dfs_check.h"
 #include "fakes/fake_diagnostics.h"
 #include "fakes/fake_disk.h"
@@ -73,8 +73,8 @@ void wrapped_open_window(sys::Size) __asm__("__wrap__ZN3dfs3sys11open_windowENS0
 void wrapped_open_window(sys::Size) {
     g_window.open = true;
 }
-std::string wrapped_set_mode(sys::Size, int, bool)
-    __asm__("__wrap__ZN3dfs3sys8set_modeB5cxx11ENS0_4SizeEib");
+std::string wrapped_set_mode(sys::Size, int,
+                             bool) __asm__("__wrap__ZN3dfs3sys8set_modeB5cxx11ENS0_4SizeEib");
 std::string wrapped_set_mode(sys::Size, int, bool) {
     g_window.placed.push_back(sys::screen_turns());
     return {};
@@ -119,7 +119,8 @@ uint32_t shown_turns(Recorder &screen, uint64_t field) {
 }
 
 /** Shows four colored quarters with the placement of the renderer on the software device and checks
- *  that a quarter turn clockwise reaches the glass: the bottom left quarter comes to the top left. */
+ *  that a quarter turn clockwise reaches the glass: the bottom left quarter comes to the top left.
+ */
 void the_turn_reaches_the_pixels(const sys::Presentation &placement) {
     constexpr uint32_t kTarget = 9;
     constexpr uint32_t kRed = 0xFF0000FF, kGreen = 0xFF00FF00, kBlue = 0xFFFF0000,
@@ -143,9 +144,7 @@ void the_turn_reaches_the_pixels(const sys::Presentation &placement) {
     display.source = {0, 0, kUpright.w, kUpright.h};
     device.show(display, kUpright, placement, nullptr);
     CHECK(size.w == kUpright.h && size.h == kUpright.w);
-    const auto at = [&](int x, int y) {
-        return glass.at(size_t(y) * size_t(size.w) + size_t(x));
-    };
+    const auto at = [&](int x, int y) { return glass.at(size_t(y) * size_t(size.w) + size_t(x)); };
     const int left = size.w / 4, right = size.w * 3 / 4, top = size.h / 4, low = size.h * 3 / 4;
     CHECK(at(left, top) == kBlue && at(right, top) == kRed);
     CHECK(at(left, low) == kWhite && at(right, low) == kGreen);

@@ -241,8 +241,7 @@ class Screen {
 
     /** A file name in printable ASCII, which a row of the screen holds. */
     static std::string plain(std::string name) {
-        std::replace_if(
-            name.begin(), name.end(), [](char c) { return c < ' ' || c > '~'; }, '?');
+        std::replace_if(name.begin(), name.end(), [](char c) { return c < ' ' || c > '~'; }, '?');
         return name;
     }
 

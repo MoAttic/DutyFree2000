@@ -181,8 +181,8 @@ void the_pointer_focuses_and_presses_a_row() {
 }
 
 /** A finger that goes down on one point and comes up on another. */
-void swipe(SupportScreen &screen, const MenuLayout &layout,
-           std::optional<MoTechPointerPoint> down, std::optional<MoTechPointerPoint> up) {
+void swipe(SupportScreen &screen, const MenuLayout &layout, std::optional<MoTechPointerPoint> down,
+           std::optional<MoTechPointerPoint> up) {
     screen.touch(3, MOTECH_SUPPORT_TOUCH_DOWN, down, layout);
     screen.touch(3, MOTECH_SUPPORT_TOUCH_UP, up, layout);
 }

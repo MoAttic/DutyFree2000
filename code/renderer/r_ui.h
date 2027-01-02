@@ -73,7 +73,7 @@ struct OverlayRequest {
     MoTechPromptFamily family;
     std::optional<DrawnCursor> cursor;
     uint64_t presented; /**< Displays the presenter has swapped, which the counter measures. */
-    float safe_percent = 0.0f; /**< The HUD safe zone of the player. */
+    float safe_percent = 0.0f;              /**< The HUD safe zone of the player. */
     const SupportScreen *support = nullptr; /**< The support screen while it is up. */
 };
 

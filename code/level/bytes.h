@@ -6,12 +6,22 @@
 #include <span>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace df::level {
 
 /** The bits of a byte. */
 inline constexpr uint32_t kBitsOfByte = 8;
+
+/** A count of bytes as the size of a run in memory. Throws std::runtime_error when this device
+ * cannot address that many, as a 32 bit one cannot past 4 GiB. */
+inline size_t memory_size(uint64_t bytes) {
+    if (!std::in_range<size_t>(bytes)) {
+        throw std::runtime_error("The file is too large for this device");
+    }
+    return static_cast<size_t>(bytes);
+}
 
 /** Appends the lowest bytes of a number, the lowest first. */
 inline void append(std::vector<uint8_t> &out, uint32_t value, size_t bytes = sizeof(uint32_t)) {

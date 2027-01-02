@@ -49,8 +49,8 @@ using Sound = std::function<bool(const std::filesystem::path &)>;
 /** Extracts the named disc, else the first disc found, else the disc the player picks. */
 Result run(const Request &request);
 /**
- * The disc of an edition that is there without asking: the named one, the remembered one or one in a
- * scanned folder. An empty edition takes a disc of any.
+ * The disc of an edition that is there without asking: the named one, the remembered one or one in
+ * a scanned folder. An empty edition takes a disc of any.
  */
 std::optional<std::filesystem::path> find_disc(const Request &request, const std::string &edition);
 /**
@@ -79,8 +79,8 @@ bool begin_screen(const std::filesystem::path &disc, const std::string &edition,
 /** Shows how far the extraction is. False when the player closed the window. */
 bool show_progress(const installer::Report &report);
 /**
- * Shows that the extraction is done and waits for a press, then removes the screen at once. False when
- * the player closed the window.
+ * Shows that the extraction is done and waits for a press, then removes the screen at once. False
+ * when the player closed the window.
  */
 bool finish_screen(const installer::Extracted &made, double seconds);
 /** Closes the extraction screen. */

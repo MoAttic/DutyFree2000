@@ -144,8 +144,7 @@ bool translate_touch(const SDL_Event &event, Event &out) {
     } else if (event.type == SDL_EVENT_FINGER_CANCELED) {
         type = TouchCancel;
     }
-    if (type == Other ||
-        SDL_GetTouchDeviceType(event.tfinger.touchID) != SDL_TOUCH_DEVICE_DIRECT) {
+    if (type == Other || SDL_GetTouchDeviceType(event.tfinger.touchID) != SDL_TOUCH_DEVICE_DIRECT) {
         return false;
     }
     // An event holds an int, so the high half of the finger folds into the low one.

@@ -141,7 +141,7 @@ void mark(std::vector<bool> &mask, uint64_t at, uint64_t size) {
         throw std::runtime_error("A file of the disc holds a record past its end");
     }
     for (uint64_t i = at; i < at + size; ++i) {
-        mask[i] = true;
+        mask[static_cast<size_t>(i)] = true;
     }
 }
 } // namespace

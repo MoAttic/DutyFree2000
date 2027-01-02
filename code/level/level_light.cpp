@@ -207,9 +207,12 @@ SunFit fit_way(const std::vector<Sample> &samples, const Shade &shade, const MoT
     for (const Sample &sample : samples) {
         const float ahead = dot(way, sample.normal);
         const double facing =
-            ahead > 0.0f ? static_cast<double>(ahead * shade.sun_share(sun, sample.point, sample.normal)) : 0.0;
-        const std::array<double, kColorChannels> color{
-            static_cast<double>(sample.color.x), static_cast<double>(sample.color.y), static_cast<double>(sample.color.z)};
+            ahead > 0.0f
+                ? static_cast<double>(ahead * shade.sun_share(sun, sample.point, sample.normal))
+                : 0.0;
+        const std::array<double, kColorChannels> color{static_cast<double>(sample.color.x),
+                                                       static_cast<double>(sample.color.y),
+                                                       static_cast<double>(sample.color.z)};
         sum += facing;
         squares += facing * facing;
         for (size_t c = 0; c < kColorChannels; ++c) {

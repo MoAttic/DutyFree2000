@@ -27,8 +27,8 @@ struct PackStart {
 };
 
 /**
- * Audits every pack. A lost or broken file is read again from the disc of its edition when that disc
- * is there. With no disc the files decide alone. Nothing here deletes a file of the player.
+ * Audits every pack. A lost or broken file is read again from the disc of its edition when that
+ * disc is there. With no disc the files decide alone. Nothing here deletes a file of the player.
  */
 PackStart audit_packs(const PackHome &home);
 /** Records that the player has the game, with the disc it came from when one was read. */

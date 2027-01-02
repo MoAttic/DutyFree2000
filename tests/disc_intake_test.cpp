@@ -94,8 +94,7 @@ void a_copy_that_is_already_there_opens_no_picker() {
     fake_disk().clear();
     fake_disk().put(kCopy, "disc");
     FakePhone fake;
-    CHECK(take_in(fake).status ==
-          dfs::intake::Status::Extracted);
+    CHECK(take_in(fake).status == dfs::intake::Status::Extracted);
     CHECK(fake.destinations.empty() && fake_disk().text(kCopy) == "disc");
 }
 
@@ -104,16 +103,14 @@ void a_wrong_file_is_named_and_the_player_picks_again() {
     FakePhone fake;
     fake.ends = {SHIMMY_PICK_FILE_COPIED, SHIMMY_PICK_FILE_COPIED};
     fake.copies = {"photo", "disc"};
-    CHECK(take_in(fake).status ==
-          dfs::intake::Status::Extracted);
+    CHECK(take_in(fake).status == dfs::intake::Status::Extracted);
     CHECK(fake.picks == 2 && fake.heard("Unsupported program"));
 }
 
 void a_cancelled_pick_leaves_nothing() {
     fake_disk().clear();
     FakePhone fake;
-    CHECK(take_in(fake).status ==
-          dfs::intake::Status::Cancelled);
+    CHECK(take_in(fake).status == dfs::intake::Status::Cancelled);
     CHECK(!fake_disk().has(kCopy) && !fake_disk().has(kEdition / "pack.json"));
 }
 
@@ -123,16 +120,14 @@ void an_earlier_pick_is_waited_for() {
     fake.open = SHIMMY_PICK_FILE_BUSY;
     fake.ends = {SHIMMY_PICK_FILE_COPIED};
     fake.copies = {"disc"};
-    CHECK(take_in(fake).status ==
-          dfs::intake::Status::Extracted);
+    CHECK(take_in(fake).status == dfs::intake::Status::Extracted);
 }
 
 void a_picker_that_fails_is_told_to_the_player() {
     fake_disk().clear();
     FakePhone closed;
     closed.open = SHIMMY_PICK_FILE_UNAVAILABLE;
-    CHECK(take_in(closed).status ==
-          dfs::intake::Status::NoMedia);
+    CHECK(take_in(closed).status == dfs::intake::Status::NoMedia);
     CHECK(closed.heard("Cannot open the file picker"));
     FakePhone full;
     full.ends = {SHIMMY_PICK_FILE_FAILED};

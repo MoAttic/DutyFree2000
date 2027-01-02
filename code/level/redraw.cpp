@@ -172,7 +172,7 @@ class Space {
     /** Marks bytes. What lies past the end was refused when the file was read. */
     static void mark(std::vector<bool> &mask, uint64_t at, uint64_t size) {
         for (uint64_t i = at; i < std::min<uint64_t>(at + size, mask.size()); ++i) {
-            mask[i] = true;
+            mask[static_cast<size_t>(i)] = true;
         }
     }
 
@@ -300,7 +300,7 @@ class Builder {
      *  it does not draw. */
     void add_vertices(std::vector<uint8_t> &out, size_t stream, const Filling &chunk) const {
         const size_t bytes = words_of(part_.mesh->streams[stream].meaning) * kWord;
-        out.resize(rounded(out.size() / bytes, kGroup) * bytes);
+        out.resize(memory_size(rounded(out.size() / bytes, kGroup) * bytes));
         for (const uint32_t vertex : chunk.corners) {
             for (const uint32_t word : words(stream, vertex)) {
                 append(out, word);
@@ -365,7 +365,7 @@ void redraw(std::vector<uint8_t> &file, const Shapes &shapes, std::span<const Ra
                 std::to_string(block.bytes.size()) + " bytes in one piece are needed and " +
                 std::to_string(space.left()) + " are left in all. Use fewer triangles or seams");
         }
-        std::ranges::copy(block.bytes, file.begin() + *at);
+        std::ranges::copy(block.bytes, file.begin() + static_cast<std::ptrdiff_t>(*at));
         put_word(file, block.named_at, *at);
     }
 }
