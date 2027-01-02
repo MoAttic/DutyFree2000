@@ -8,10 +8,10 @@ extern "C" {
 #include "g_environment.h"
 #include "g_util.h"
 }
-#include "client/snd_public.h"
 #include "g_cast.h"
 #include "sys/sys_diagnostics.h"
 #include "sys/sys_ps2_float.h"
+#include "sys/sys_sound.h"
 #include <algorithm>
 #include <array>
 #include <bit>

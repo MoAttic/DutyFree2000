@@ -2,6 +2,7 @@
 #pragma once
 #include "snd_clock.h"
 #include "sys/sys_motech.h"
+#include "sys/sys_sound.h"
 #include "sys/sys_state.h"
 #include <array>
 #include <cstddef>
@@ -11,10 +12,6 @@
 
 /** The rate the sound is mixed and played at. */
 inline constexpr uint32_t kAudioRateHz = 48000;
-/** The sound chip has two cores of voices. */
-inline constexpr unsigned kSoundCores = 2;
-/** The voices of one core. */
-inline constexpr unsigned kSoundVoices = 24;
 /** The bytes of SPU RAM. */
 inline constexpr size_t kSpuRamBytes = 2u << 20;
 /** The guest field period of an NTSC console in nanoseconds. */
@@ -26,17 +23,6 @@ inline constexpr unsigned kStreamStopped = 0;
 inline constexpr unsigned kStreamPaused = 1;
 inline constexpr unsigned kStreamPlaying = 2;
 
-/** What one voice plays: its volumes, its pitch, its two envelope registers and the start of its
- *  sample in sound memory. */
-struct SoundVoiceTone {
-    uint16_t voll = 0;
-    uint16_t volr = 0;
-    uint16_t pitch = 0;
-    uint16_t adsr1 = 0;
-    uint16_t adsr2 = 0;
-    uint32_t ssa = 0;
-};
-
 /** One voice as the game drives it, with the counters of its key on and key off events. */
 struct SoundVoiceState : SoundVoiceTone {
     bool active = false;
@@ -46,38 +32,8 @@ struct SoundVoiceState : SoundVoiceTone {
     bool released = false;
 };
 
-/** The volume registers of the two sides of a core. */
-struct SoundMaster {
-    uint16_t left = 0;
-    uint16_t right = 0;
-};
-
 /** Clears all sound state, as a fresh boot has it. */
 void sound_reset();
-/** Clears the voices, the core volumes and the sound memory but keeps the track and its volume. */
-void sound_spu_reset();
-/** What a voice plays, for the game to change. Fails fast on a voice that does not exist. */
-SoundVoiceTone &sound_voice_tone(unsigned core, unsigned voice);
-/** Starts the voices of a mask on what they play now. */
-void sound_key_on(unsigned core, uint32_t mask);
-/** Releases the voices of a mask. */
-void sound_key_off(unsigned core, uint32_t mask);
-/** Sets the volume of a core. */
-void sound_set_master(unsigned core, SoundMaster master);
-/** The volume of a core. */
-SoundMaster sound_master(unsigned core);
-/** Selects the stream track, rewinds it, stops it and bumps the epoch so the mixer restarts. */
-void sound_track(const char *track);
-/** Plays or pauses the selected stream track. */
-void sound_play(bool playing);
-/** Sets the stream volume. False when it already held that value. */
-bool sound_volume(uint32_t value);
-/** Copies bytes into SPU RAM, wrapping at its end. */
-void sound_spu_write(uint32_t spu_addr, const void *src, uint32_t size);
-/** Prints the sound state under a scene name for the sound log. */
-void sound_log_state(const char *scene);
-/** True while the stream track plays. */
-bool sound_stream_playing();
 /** The stream state: zero stopped, one paused, two playing. */
 unsigned sound_stream_state();
 /** The stream volume register, left in the low half and right in the high half. */

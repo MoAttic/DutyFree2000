@@ -2,9 +2,9 @@
 // The music of the game: one track of the disc, which the host plays, and its volume. What the game
 // remembers about it stands at the guest addresses.
 #include "g_music_native.h"
-#include "client/snd_public.h"
 #include "g_lv_native.h"
 #include "g_sound_native.h"
+#include "sys/sys_sound.h"
 #include <algorithm>
 
 namespace {
