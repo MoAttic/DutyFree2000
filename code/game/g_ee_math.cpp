@@ -108,7 +108,7 @@ constexpr Reduced reduce_medium(EeFloat x) {
 }
 
 /** The bits of 2 / pi, eight to an entry. */
-constexpr std::array<uint8_t, 198> kTwoOverPi = {
+constexpr uint8_t kTwoOverPi[] = {
     0xA2, 0xF9, 0x83, 0x6E, 0x4E, 0x44, 0x15, 0x29, 0xFC, 0x27, 0x57, 0xD1, 0xF5, 0x34, 0xDD, 0xC0,
     0xDB, 0x62, 0x95, 0x99, 0x3C, 0x43, 0x90, 0x41, 0xFE, 0x51, 0x63, 0xAB, 0xDE, 0xBB, 0xC5, 0x61,
     0xB7, 0x24, 0x6E, 0x3A, 0x42, 0x4D, 0xD2, 0xE0, 0x06, 0x49, 0x2E, 0xEA, 0x09, 0xD1, 0x92, 0x1C,
@@ -123,15 +123,15 @@ constexpr std::array<uint8_t, 198> kTwoOverPi = {
     0x8D, 0xFF, 0xD8, 0x80, 0x4D, 0x73, 0x27, 0x31, 0x06, 0x06, 0x15, 0x56, 0xCA, 0x73, 0xA8, 0xC9,
     0x60, 0xE2, 0x7B, 0xC0, 0x8C, 0x6B};
 /** A quarter turn in pieces of eight bits. */
-constexpr std::array<EeFloat, 11> kQuarterPieces = {
-    1.5703125000e+00f, 4.5776367188e-04f, 2.5987625122e-05f, 7.5437128544e-08f,
-    6.0026650317e-11f, 7.3896444519e-13f, 5.3845816694e-15f, 5.6378512969e-18f,
-    8.3009228831e-20f, 3.2756352257e-22f, 6.3331015649e-25f};
+constexpr EeFloat kQuarterPieces[] = {1.5703125000e+00f, 4.5776367188e-04f, 2.5987625122e-05f,
+                                      7.5437128544e-08f, 6.0026650317e-11f, 7.3896444519e-13f,
+                                      5.3845816694e-15f, 5.6378512969e-18f, 8.3009228831e-20f,
+                                      3.2756352257e-22f, 6.3331015649e-25f};
 
 constexpr int kDigitBits = 8, kDigitBase = 256, kDigitMax = 255, kOctants = 8;
 constexpr EeFloat kBase = 256.0f, kPerBase = 3.90625e-03f;
 /** The digits that the product starts with after the first, and the room for more. */
-constexpr int kFirstDigits = 9, kMostDigits = 20;
+constexpr int kFirstDigits = 9, kMostDigits = 20, kAngleParts = 3;
 /** The exponent that leaves the first eight bits of an angle before the point. */
 constexpr int kAngleExponent = ps2fp::kBias + 7;
 
@@ -142,12 +142,12 @@ class LargeAngle {
     explicit LargeAngle(EeFloat x) {
         const int exponent = ps2fp::exponent(x.bits) - kAngleExponent;
         EeFloat z = scaled(x, -exponent);
-        for (size_t i = 0; i + 1 < angle_.size(); ++i) {
+        for (int i = 0; i + 1 < kAngleParts; ++i) {
             angle_[i] = EeFloat::of(z.whole());
             z = (z - angle_[i]) * kBase;
         }
-        angle_.back() = z;
-        last_ = static_cast<int>(angle_.size()) - 1;
+        last_ = kAngleParts - 1;
+        angle_[last_] = z;
         while (angle_[last_] == EeFloat(0.0f)) {
             --last_;
         }
@@ -174,7 +174,7 @@ class LargeAngle {
         EeFloat sum = 0.0f;
         for (int j = 0; j <= last_; ++j) {
             const int at = skipped_ + i - j;
-            sum += angle_[j] * (at < 0 ? EeFloat(0.0f) : EeFloat::of(kTwoOverPi.at(at)));
+            sum += angle_[j] * (at < 0 ? EeFloat(0.0f) : EeFloat::of(kTwoOverPi[at]));
         }
         return sum;
     }
@@ -233,8 +233,7 @@ class LargeAngle {
 
     /** Tells whether the digits after the first ones are all zero, so more of 2 / pi is needed. */
     bool cancelled() const {
-        return std::all_of(digits_.begin() + kFirstDigits,
-                           digits_.begin() + std::max(count_, kFirstDigits),
+        return std::all_of(digits_ + kFirstDigits, digits_ + std::max(count_, kFirstDigits),
                            [](int digit) { return digit == 0; });
     }
 
@@ -277,7 +276,7 @@ class LargeAngle {
             product_[i] = weight * EeFloat::of(digits_[i]);
             weight *= kPerBase;
         }
-        std::array<EeFloat, kMostDigits> parts;
+        EeFloat parts[kMostDigits];
         for (int i = count_; i >= 0; --i) {
             EeFloat part = 0.0f;
             for (int k = 0; k <= kFirstDigits && k <= count_ - i; ++k) {
@@ -297,9 +296,8 @@ class LargeAngle {
         return above_half_ ? Reduced{-high, -low, turns} : Reduced{high, low, turns};
     }
 
-    std::array<EeFloat, 3> angle_;
-    std::array<EeFloat, kMostDigits> product_;
-    std::array<int, kMostDigits> digits_{};
+    EeFloat angle_[kAngleParts], product_[kMostDigits];
+    int digits_[kMostDigits] = {};
     EeFloat fraction_;
     int last_ = 0, skipped_ = 0, power_ = 0, count_ = kFirstDigits, turns_ = 0, above_half_ = 0;
 };

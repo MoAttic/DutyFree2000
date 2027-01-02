@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "g_quaternion_native.h"
 #include "g_ee_math.h"
+#include <algorithm>
 #include <array>
 
 namespace {
@@ -130,7 +131,10 @@ void QuaternionUnit::quaternionToMatrix() {
                                                    {xy - wz, one - (xx + zz), yz + wx, zero},
                                                    {xz + wy, yz - wx, one - (xx + yy), zero},
                                                    {zero, zero, zero, one}}};
-    std::memcpy(memory<EeFloat>(arg(0), kVec4Count * kVec4Count), m.data(), sizeof m);
+    EeFloat *out = memory<EeFloat>(arg(0), kVec4Count * kVec4Count);
+    for (const Quaternion &row : m) {
+        out = std::copy(row.begin(), row.end(), out);
+    }
 }
 
 /** Blends two quaternions on the shorter arc. */
