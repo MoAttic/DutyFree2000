@@ -61,8 +61,8 @@ inline uint8_t audio_decode_adpcm_block(const uint8_t *blk, int16_t out[28], int
     constexpr int32_t sign = 8, range = 16;
     const dfs::client::AdpcmCoder coder(blk[0]);
     for (size_t i = 0; i < dfs::client::kAdpcmSamples; ++i) {
-        const uint8_t byte = blk[dfs::client::kAdpcmHeaderBytes + i / 2];
-        const int32_t nibble = i % 2 == 0 ? byte & low : byte >> bits;
+        const uint8_t packed = blk[dfs::client::kAdpcmHeaderBytes + i / 2];
+        const int32_t nibble = i % 2 == 0 ? packed & low : packed >> bits;
         const int32_t sample = coder.sample(nibble >= sign ? nibble - range : nibble, hist1, hist2);
         hist2 = hist1;
         hist1 = sample;

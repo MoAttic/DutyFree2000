@@ -2,6 +2,7 @@
 #include "level_shade.h"
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 
 namespace df::level {
@@ -102,7 +103,7 @@ void Shade::split(uint32_t node) {
     const std::span<Triangle> held{triangles_.data() + parent.first, parent.count};
     const uint32_t half = parent.count / 2;
     std::nth_element(
-        held.begin(), held.begin() + half, held.end(),
+        held.begin(), held.begin() + static_cast<std::ptrdiff_t>(half), held.end(),
         [&place](const Triangle &a, const Triangle &b) { return place(a) < place(b); });
     const auto child = static_cast<uint32_t>(nodes_.size());
     nodes_.push_back({box_of(held.first(half)), parent.first, half});
