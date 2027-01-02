@@ -4,6 +4,7 @@
 #include "dfs_check.h"
 #include "guest_symbols.h"
 #include "native_vectors.h"
+#include <algorithm>
 #include <array>
 #include <initializer_list>
 #include <stdexcept>
@@ -13,15 +14,14 @@
 
 namespace {
 constexpr uint32_t kText = 0x500000, kLeft = 0x501000, kTop = 0x501004, kGlyphs = 0x510000,
-                   kGlyphTable = 0x1000, kNames = 0x520000, kLoaded = 0x530000, kTags = 0x540000,
-                   kPackets = 0x550000, kBuffer = 0x560000, kTextures = 0x561000,
-                   kSelect = 0x570000;
+                   kGlyphTable = 0x1000, kNames = 0x520000, kTags = 0x540000, kPackets = 0x550000,
+                   kBuffer = 0x560000, kTextures = 0x561000, kSelect = 0x570000;
 constexpr uint32_t kFontBytes = 24, kGlyphBytes = 10;
+// A record of the preload queue, with the name of its load and what the load left.
+constexpr uint32_t kPreloadBytes = 24, kPreloadName = 12, kPreloadLoaded = 20;
 constexpr uint32_t kColour = 0x11223344;
 constexpr std::string_view kFiles[] = {"font07", "newsfont", "font09", "squarefont",
                                        "itckabelfont"};
-
-std::vector<std::string> g_asked;
 
 /** One entry of the draw list. */
 struct Tag {
@@ -29,38 +29,10 @@ struct Tag {
     bool operator==(const Tag &) const = default;
 };
 
-/** The name that the guest gives a preload function, without its folder and its ending. */
-std::string asked_name(const uint8_t *ram, R5900Context *ctx) {
-    const std::string path(reinterpret_cast<const char *>(ram + getRegU32(ctx, 4)));
-    const size_t from = path.rfind('/') + 1;
-    return path.substr(from, path.rfind('.') - from);
-}
-
 struct TextVectors : NativeVectors {
     const GuestSymbols &at;
 
-    explicit TextVectors(unsigned i) : NativeVectors(i), at(kGuestSymbols[i]) {
-        const auto provide = [](uint32_t address, PS2Runtime::RecompiledFunction function) {
-            g_ps2RecompiledFunctionTable[(address - g_ps2RecompiledFunctionTableBase) / 4] =
-                function;
-        };
-        provide(at.preloadAddTexName, [](uint8_t *memory, R5900Context *ctx, PS2Runtime *) {
-            g_asked.push_back(asked_name(memory, ctx));
-            ctx->pc = getRegU32(ctx, 31);
-        });
-        // The record of a file follows from its first letters, with its texture at byte 20.
-        provide(at.preloadGetTexName, [](uint8_t *memory, R5900Context *ctx, PS2Runtime *) {
-            const std::string name = asked_name(memory, ctx);
-            uint32_t file = 0;
-            while (kFiles[file] != name) {
-                ++file;
-            }
-            const uint32_t record = kLoaded + file * 32, texture = 20 + file;
-            std::memcpy(memory + record + 20, &texture, sizeof texture);
-            ctx->r[2] = _mm_cvtsi32_si128(static_cast<int32_t>(record));
-            ctx->pc = getRegU32(ctx, 31);
-        });
-    }
+    explicit TextVectors(unsigned i) : NativeVectors(i), at(kGuestSymbols[i]) {}
 
     int64_t call(uint32_t GuestSymbols::*function, Return kind = None,
                  std::initializer_list<uint32_t> args = {}) {
@@ -191,6 +163,34 @@ struct TextVectors : NativeVectors {
                call(&GuestSymbols::textHeight, Integer, {kText}) == height;
     }
 
+    /** The names in the preload queue in request order, without folder and ending. */
+    std::vector<std::string> asked() {
+        std::vector<std::string> names;
+        for (uint32_t i = 0; i < word_at(at.numpreload); ++i) {
+            const uint32_t name = word_at(at.preload + i * kPreloadBytes + kPreloadName);
+            const std::string path(reinterpret_cast<const char *>(ram.data() + name));
+            const size_t from = path.rfind('/') + 1;
+            names.push_back(path.substr(from, path.rfind('.') - from));
+        }
+        return names;
+    }
+    /** Empties the preload queue and asks for the fonts of a level. */
+    void preload(uint32_t level) {
+        word(at.level, level);
+        word(at.numpreload, 0);
+        word(at.preloadhead, 0);
+        call(&GuestSymbols::textPreload);
+    }
+    /** Stands in for the queued loads. Each font file gets a texture of its own. */
+    void load_textures() {
+        const std::vector<std::string> names = asked();
+        for (uint32_t i = 0; i < names.size(); ++i) {
+            const auto file = std::find(std::begin(kFiles), std::end(kFiles), names[i]);
+            const auto texture = static_cast<uint32_t>(20 + (file - std::begin(kFiles)));
+            word(at.preload + i * kPreloadBytes + kPreloadLoaded, texture);
+        }
+    }
+
     /** A level asks for its font files in the order of its edition and then uses their textures. */
     void a_level_loads_its_fonts() {
         scene();
@@ -198,21 +198,19 @@ struct TextVectors : NativeVectors {
         using Names = std::vector<std::string>;
         const Names late = {"font07", "newsfont", "squarefont", "font09", "itckabelfont"};
         const Names early = {"font07", "newsfont", "font09", "squarefont", "itckabelfont"};
-        word(at.level, 1);
-        g_asked.clear();
-        call(&GuestSymbols::textPreload);
-        CHECK(g_asked == (at.earlyUS ? early : late));
-        word(at.level, 104);
-        g_asked.clear();
-        call(&GuestSymbols::textPreload);
-        CHECK(g_asked.size() == (at.earlyUS ? 2 : 3));
+        preload(1);
+        CHECK(asked() == (at.earlyUS ? early : late));
+        preload(104);
+        CHECK(asked().size() == (at.earlyUS ? 2 : 3));
+        load_textures();
         call(&GuestSymbols::textRestart);
         const auto texture = [&](uint32_t font) {
             return word_at(at.fonts + font * kFontBytes + 16);
         };
         CHECK(texture(0) == 3 && texture(1) == 20 && texture(2) == 21 && texture(4) == 3);
         CHECK(texture(3) == (at.earlyUS ? 3u : 23u));
-        word(at.level, 1);
+        preload(1);
+        load_textures();
         ram[at.fontflags] = 7;
         call(&GuestSymbols::textRestart);
         CHECK(texture(0) == 22 && texture(3) == 23 && texture(4) == 24 && ram[at.fontflags] == 0);
