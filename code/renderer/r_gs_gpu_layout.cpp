@@ -24,9 +24,14 @@ std::span<const GsVertex> vertices_of(const GsDraw &draw) {
     return all.first(std::min(static_cast<size_t>(draw.vertex_count), all.size()));
 }
 
-/** Says whether no depth test can hide the draw behind the world. */
+/** Says whether no depth test can hide the draw behind the world. A triangle that always passes but
+ *  leaves a depth belongs to the world: gunGfx (gun.c) draws the weapon in the hand that way first,
+ *  and its faces square to the view are as flat as a 2D draw. The HUD, the text and the menus mask
+ *  the depth or draw at the nearest one. */
 bool in_front(const GsDraw &draw) {
-    if (!draw.state.zte || draw.state.ztst == kZtstAlways) {
+    const bool passes = !draw.state.zte || draw.state.ztst == kZtstAlways;
+    const bool leaves_depth = draw.kind == GsPrimitive::Triangle && !draw.target.zmsk;
+    if (passes && !leaves_depth) {
         return true;
     }
     const uint32_t nearest = depth_max(draw.target.zpsm);

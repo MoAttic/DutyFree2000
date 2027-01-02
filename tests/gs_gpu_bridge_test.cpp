@@ -731,6 +731,44 @@ void flat_scissor_follows() {
           placed->pipeline.scissor.width == 32);
 }
 
+/** A triangle square to the view that always passes the depth test, as dlSetZB 0 and 1 set it. */
+GsDraw facing(const GsTarget &t, uint32_t z, bool masked) {
+    GsDraw d{};
+    d.kind = GsPrimitive::Triangle;
+    d.vertex_count = 3;
+    d.vertices[0] = vertex(560, 300);
+    d.vertices[1] = vertex(600, 300);
+    d.vertices[2] = vertex(560, 340);
+    for (GsVertex &v : d.vertices) {
+        v.z = z;
+        v.q = 0.25f;
+    }
+    d.target = t;
+    d.target.zmsk = masked;
+    d.state = plain();
+    d.state.zte = true;
+    d.state.ztst = 1;
+    return d;
+}
+
+/** The first pass of the weapon in the hand always passes the depth test and leaves its depth. Its
+ *  faces square to the view stay on the weapon, while 2D triangles are placed. */
+void flat_weapon_faces_stay() {
+    fresh();
+    const GsTarget t = make_target();
+    constexpr uint32_t kWeaponDepth = 40000;
+    const std::vector<GsDraw> weapon{world(t), facing(t, kWeaponDepth, false)};
+    CHECK(at_columns(field_at(kHalf, true, weapon), 560, 600) == 1);
+    CHECK(at_columns(field_at(kHalf, false, weapon), 560, 600) == 1);
+    CHECK(at_columns(field_at(kWide, true, weapon), 560, 600) == 1);
+    CHECK(at_columns(field_at(kBase, true, weapon, 10.0f), 560, 600) == 1);
+    // A 2D triangle masks the depth or lies at the nearest one.
+    for (const GsDraw &hud : {facing(t, kWeaponDepth, true), facing(t, UINT32_MAX, false)}) {
+        CHECK(at_columns(field_at(kHalf, true, {world(t), hud}), 600, 620) == 1);
+        CHECK(at_columns(field_at(kHalf, false, {world(t), hud}), 440, 460) == 1);
+    }
+}
+
 /** A damage flash: a fan of flat triangles around the middle that spills past both sides. */
 std::vector<GsDraw> flash(const GsTarget &t) {
     constexpr std::array<std::pair<float, float>, 8> rim{{{800, 224},
@@ -750,6 +788,7 @@ std::vector<GsDraw> flash(const GsTarget &t) {
         d.vertices[1] = vertex(rim[i].first, rim[i].second);
         d.vertices[2] = vertex(rim[(i + 1) % rim.size()].first, rim[(i + 1) % rim.size()].second);
         d.target = t;
+        d.target.zmsk = true;
         d.state = plain();
         fan.push_back(d);
     }
@@ -1490,6 +1529,7 @@ int test_main(CaseGroup &cases) {
     cases.run("flat_hud_safe_zone", flat_hud_safe_zone);
     cases.run("flat_menu_pillarbox", flat_menu_pillarbox);
     cases.run("flat_scissor_follows", flat_scissor_follows);
+    cases.run("flat_weapon_faces_stay", flat_weapon_faces_stay);
     cases.run("flat_hud_through_flash", flat_hud_through_flash);
     cases.run_heavy("steady_fields", steady_fields);
     cases.run_heavy("steady_world", steady_world);
