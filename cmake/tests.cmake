@@ -743,3 +743,7 @@ if(TARGET dfs_standalone AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   set_tests_properties(thread_parity thread_race_stepped thread_race_realtime
     PROPERTIES LABELS threads TIMEOUT 300)
 endif()
+# The presenter thread before the modelled display, over runs of 400 ms of the real clock. It is no
+# unit test either.
+add_test(NAME present_latency_thread COMMAND present_latency_test 400)
+set_tests_properties(present_latency_thread PROPERTIES LABELS threads TIMEOUT 300)

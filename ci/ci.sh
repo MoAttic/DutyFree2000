@@ -6,7 +6,7 @@
 #   ci/ci.sh changed    the first, then clang-tidy on the files that differ from main, on the tidy preset
 #   ci/ci.sh duration   the first, then every unit test of a release build alone within 100 ms of CPU time
 #   ci/ci.sh budget     the first, then the render counter budgets of a frame, on the profile preset
-#   ci/ci.sh send       the first, then the guard, the CPU time gate, one thread against many and the render budgets
+#   ci/ci.sh send       the first, then the guard, the CPU time gate, one thread against many, the presenter thread and the render budgets
 #   ci/ci.sh threads    the first, then the frame times of 1 to all cores from a release build
 #   ci/ci.sh <preset>   the first, then configure, build and ctest for a CMake preset
 # Presets: default, headless, release, sanitize, tsan, profile, tidy.
@@ -94,7 +94,7 @@ configure_preset() {
 
 # Build the tests that start threads on the thread sanitizer and run them. A race fails its test. The audio path
 # test has an operator new of its own, which the sanitizer cannot link, so the race test covers that path.
-THREADED_TESTS='^(thread_parity|thread_race_.*|threads|audio_lifecycle|music|mixer_[0-9]+|gpu_queue|gs_queue|present|present_latency)$'
+THREADED_TESTS='^(thread_parity|thread_race_.*|threads|audio_lifecycle|music|mixer_[0-9]+|gpu_queue|gs_queue|present|present_latency|present_latency_thread)$'
 THREADED_TARGETS=(thread_parity_test thread_race_test thread_bench threads_test audio_lifecycle_test music_test
     mixer_test gpu_queue_test gs_queue_test present_test present_latency_test)
 run_tsan() {
@@ -202,7 +202,7 @@ run_send() {
     configure_timed
     guard_in release
     time_units
-    ctest --test-dir "$ROOT/.scratch/release" --output-on-failure --no-tests=error -R '^thread_parity$'
+    ctest --test-dir "$ROOT/.scratch/release" --output-on-failure --no-tests=error -R '^(thread_parity|present_latency_thread)$'
     run_budget
 }
 

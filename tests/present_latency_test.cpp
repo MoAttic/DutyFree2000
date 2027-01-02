@@ -331,6 +331,5 @@ int main(int argc, char **argv) {
     a_late_picture_is_never_held();
     the_turns_follow_the_takes();
     no_turn_makes_no_picture();
-    turns_make_the_picture_younger(400 * kMs);
     return test_finish();
 }
