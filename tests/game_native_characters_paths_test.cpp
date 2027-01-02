@@ -47,7 +47,6 @@ constexpr uint32_t bases[] = {0x00382488, 0x00377328, 0x00382888};
 constexpr uint32_t currentbase[] = {0x003AFCF0, 0x003A4400, 0x003C9F58};
 constexpr uint32_t controlPanelActivated[] = {0x003AEB50, 0x003A31C8, 0x003C8DB8};
 constexpr uint32_t PropWallsFloors[] = {0x0035EBD8, 0x00353A08, 0x0035EF68};
-constexpr uint32_t statsGetPlayer[] = {0x0021FFB8, 0x0021F218, 0x0021FFA8};
 constexpr uint32_t lastHit[] = {0x003AFA2C, 0x003A40F8, 0x003C9C94};
 constexpr uint32_t possibleHit[] = {0x003AFA30, 0x003A40FC, 0x003C9C98};
 constexpr uint32_t scaleStride[] = {0x0000002C, 0x00000030, 0x0000002C};
@@ -65,6 +64,7 @@ constexpr uint32_t unlockedcheats[] = {0x003AE73C, 0x003A294C, 0x003C898C};
 constexpr uint32_t challengedefs[] = {0x0032DAE0, 0x00322858, 0x0032DE60};
 constexpr uint32_t challengescore[] = {0x003AFF00, 0x003A4600, 0x003CA100};
 constexpr uint32_t guestPlayer[] = {0x1fbc168, 0x1fb4868, 0x1fb8be8};
+constexpr uint32_t playersignon[] = {0x01FBC158, 0x01FB4858, 0x01FB8BD8};
 struct CharactersPaths : NativeVectors {
     using NativeVectors::NativeVectors;
     static constexpr uint32_t actor = 0x500000, other = actor + 4624, pads = 0x504000,
@@ -72,13 +72,8 @@ struct CharactersPaths : NativeVectors {
                               data = 0x509000;
 
     void dependencies() {
-        g_ps2RecompiledFunctionTable[(statsGetPlayer[index] - 0x200000) / 4] =
-            [](uint8_t *, R5900Context *c, PS2Runtime *) {
-                for (unsigned i = 0; i < std::size(versions); ++i)
-                    if (versions[i].gp == getRegU32(c, 28))
-                        c->r[2] = _mm_cvtsi32_si128(guestPlayer[i]);
-                c->pc = getRegU32(c, 31);
-            };
+        // A player without a profile has the shared statistics.
+        word(playersignon[index], UINT32_MAX);
         g_ps2RecompiledFunctionTable[(printString[index] - 0x200000) / 4] =
             [](uint8_t *mem, R5900Context *c, PS2Runtime *) {
                 auto dest = reinterpret_cast<char *>(mem + getRegU32(c, 4));

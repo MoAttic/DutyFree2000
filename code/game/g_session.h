@@ -34,9 +34,7 @@ typedef struct {
     void (*advance)(void *);
 } GuestLoop;
 int dfs_hasMines(GuestLoop loop, const uint32_t *mines);
-int dfs_signonCount(GuestLoop loop, const Signon *profiles, int limit, int findFree);
 int dfs_memoryProfiles(GuestLoop loop, const Signon *profiles, const uint32_t *info);
-int dfs_cardCount(GuestLoop loop, const int32_t *cards);
 int dfs_iconClusters(uint32_t size, int early);
 void dfs_zoomboxInit(ZoomBox *box, const BoxRect *rect, int fill);
 void dfs_zoomboxSet(ZoomBox *box, const BoxRect *rect, int fill);

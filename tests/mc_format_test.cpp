@@ -4,29 +4,22 @@
 #include "audio_fake.h"
 #include "dfs_check.h"
 #include "fakes/fake_disk.h"
-#include "iop/mc.h"
-#include "iop/ps2_mc_fs.h"
 #include "sys/sys_public.h"
+#include "sys/sys_save.h"
 #include "ui/options_store.h"
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cassert>
 #include <cstdlib>
 #include <cstring>
 
 namespace fs = std::filesystem;
-static uint8_t memory[65536];
-uint8_t *g_ram = memory;
-[[noreturn]] void shim_missing(const std::string &) {
-    std::abort();
-}
-void k_call_guest(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {
-    std::abort();
-}
+namespace mc = dfs::sys::mc;
+namespace save = dfs::sys::save;
 
 namespace {
 using dfs::test::fake_disk;
-constexpr unsigned packet = 1024, result = 4096, buffer = 8192;
 constexpr int count = 3077;
 const fs::path cards = "/w/cards", profile = "/w/profile";
 
@@ -35,30 +28,28 @@ unsigned word(const void *p) {
     std::memcpy(&x, p, 4);
     return x;
 }
-void set(unsigned off, unsigned value) {
-    std::memcpy(memory + packet + off, &value, 4);
+mc::Card &card(unsigned port) {
+    auto *const held = save::card(port, 0);
+    assert(held);
+    return *held;
 }
-void start(unsigned port = 0, const char *name = "") {
-    std::memset(memory + packet, 0, 1280);
-    set(0, port);
-    std::strcpy(reinterpret_cast<char *>(memory + packet + 20), name);
-}
-int call(unsigned fn) {
-    assert(mc_serve({0x80000400, fn, packet, 1280, result, 16, 0, 0}));
-    return int32_t(word(memory + result));
-}
+/** The free clusters of a card. */
 unsigned info(unsigned port, bool formatted = true) {
-    start();
-    set(4, port);
-    set(28, buffer);
-    assert(call(1) == 0);
-    assert(word(memory + buffer) == 2 && word(memory + buffer + 144) == formatted);
-    return word(memory + buffer + 4);
+    assert(card(port).formatted() == formatted);
+    return static_cast<unsigned>(card(port).free_clusters());
 }
 int open_file(unsigned port, const char *path, unsigned flags) {
-    start(port, path);
-    set(8, flags);
-    return call(2);
+    return save::open(port, 0, path, flags);
+}
+int close_file(int fd) {
+    return save::card_of(fd).close(fd);
+}
+/** The first name that a pattern finds on the first card, or nothing. */
+std::string listed(const char *pattern, bool more = false) {
+    std::vector<mc::TableEntry> entries;
+    const int found = card(0).getdir(pattern, more, entries, 1);
+    assert(found == int(entries.size()));
+    return found ? reinterpret_cast<const char *>(entries[0].data() + 32) : "";
 }
 std::string load(const fs::path &p) {
     std::string bytes;
@@ -125,19 +116,21 @@ void layout(const std::string &image) {
     assert(word(root + 528) == 0xa426);
     assert(root[8] == 0 && root[12] > 0 && root[13] > 0 && (word(root + 14) & 65535) >= 2000);
 }
+/** The bytes of the save file. */
+std::vector<uint8_t> pattern() {
+    std::vector<uint8_t> bytes(count);
+    for (int i = 0; i < count; ++i)
+        bytes[i] = uint8_t(i * 37);
+    return bytes;
+}
 /** Writes the pattern of the save file to an open handle. */
 void write_pattern(int fd) {
-    for (int i = 0; i < count; ++i)
-        memory[buffer + i] = uint8_t(i * 37);
-    start(fd);
-    set(12, count);
-    set(24, buffer);
-    assert(call(6) == count);
+    assert(save::card_of(fd).write(fd, {}, pattern()) == count);
 }
 
 /** A new card has the whole layout, and the second slot has none until it is asked for. */
 void a_new_card() {
-    assert(mc_set_dir(cards.c_str()));
+    assert(save::open_folder(cards.c_str()));
     layout(load(cards / "mc0.ps2"));
     assert(!fake_disk().has(cards / "mc1.ps2"));
 }
@@ -145,35 +138,28 @@ void a_new_card() {
 /** Saves on two cards, with what a save costs and when it reaches the file. */
 void save_files() {
     auto first = cards / "mc0.ps2";
-    assert(mc_set_dir(cards.c_str()));
+    assert(save::open_folder(cards.c_str()));
     // "a new card" checks every page of such a card, so only the pages a save changes are checked.
     passed = load(first);
-    assert(mc_set_slots(true, true));
+    assert(save::insert(true, true));
     unsigned free = info(0);
     assert(free == 8000 && info(1) == free);
     assert(open_file(0, "/save", 0x40) == 0);
-    start(0, "/save");
-    set(16, buffer);
-    assert(call(0xc) == 0 && !std::strcmp(reinterpret_cast<char *>(memory + buffer), "/save"));
+    assert(card(0).chdir("/save") == 0 && card(0).cwd() == "/save");
     int fd = open_file(0, "part1", 0x203);
     assert(fd >= 0);
     auto other = open_file(1, "/part1", 0x203);
     assert(other >= 0 && other != fd);
     write_pattern(fd);
-    set(0, other);
-    set(12, 1);
-    assert(call(6) == 1 && call(3) == 0);
-    start(fd);
-    set(16, -5);
-    set(20, 2);
-    assert(call(4) == count - 5);
-    set(12, 10);
-    set(24, buffer);
-    assert(call(5) == 5 && memory[buffer] == uint8_t((count - 5) * 37));
+    const uint8_t one = 1;
+    assert(save::card_of(other).write(other, {}, {&one, 1}) == 1 && close_file(other) == 0);
+    assert(card(0).seek(fd, -5, 2) == count - 5);
+    std::array<uint8_t, 10> tail{};
+    assert(card(0).read(fd, tail) == 5 && tail[0] == uint8_t((count - 5) * 37));
     // The file holds the old card until the flush.
     const std::string old = load(first);
     assert(word(old.data() + 84 * 528 + 4) == 2);
-    assert(call(0xa) == 0 && call(3) == 0);
+    assert(card(0).flush(fd) == 0 && close_file(fd) == 0);
     auto image = load(first);
     assert(image != old);
     verify_ecc(image);
@@ -194,74 +180,55 @@ void save_two_parts() {
     int fd = open_file(0, "/save/part1", 0x203);
     assert(fd >= 0);
     write_pattern(fd);
-    start(fd);
-    assert(call(3) == 0);
-    assert(open_file(0, "/save/part2", 0x203) >= 0);
-    start(word(memory + result));
-    assert(call(3) == 0);
+    assert(close_file(fd) == 0);
+    fd = open_file(0, "/save/part2", 0x203);
+    assert(fd >= 0 && close_file(fd) == 0);
 }
 
 /** Moves the first part out of the folder. */
 void move_first_part() {
-    start(0, "/save/part1");
-    set(16, buffer);
-    std::strcpy(reinterpret_cast<char *>(memory + buffer), "/moved");
-    assert(call(0x13) == 0);
+    assert(card(0).move("/save/part1", "/moved") == 0);
 }
 
 /** A listing, a move and a read of the moved file after a remount. */
 void move_and_remount() {
-    assert(mc_set_dir(cards.c_str()));
+    assert(save::open_folder(cards.c_str()));
     save_two_parts();
-    start(0, "/save/part?");
-    set(12, 1);
-    set(16, buffer);
-    assert(call(0xd) == 1 && !std::strcmp(reinterpret_cast<char *>(memory + buffer + 32), "part1"));
-    set(8, 1);
-    assert(call(0xd) == 1 && !std::strcmp(reinterpret_cast<char *>(memory + buffer + 32), "part2"));
-    assert(call(0xd) == 0);
+    assert(listed("/save/part?") == "part1" && listed("/save/part?", true) == "part2");
+    assert(listed("/save/part?", true).empty());
     move_first_part();
-    assert(mc_set_dir(cards.c_str()));
+    assert(save::open_folder(cards.c_str()));
     assert(open_file(0, "/save/part1", 1) < 0);
     int fd = open_file(0, "/moved", 1);
     assert(fd >= 0);
-    std::memset(memory + buffer, 0, count);
-    start(fd);
-    set(12, count);
-    set(24, buffer);
-    assert(call(5) == count);
-    for (int i = 0; i < count; ++i)
-        assert(memory[buffer + i] == uint8_t(i * 37));
-    assert(call(6) < 0 && call(3) == 0);
+    std::vector<uint8_t> bytes(count);
+    assert(card(0).read(fd, bytes) == count && bytes == pattern());
+    assert(card(0).write(fd, {}, bytes) < 0 && close_file(fd) == 0);
 }
 
 /** Deleting every file gives back its clusters. */
 void delete_all() {
     auto first = cards / "mc0.ps2";
-    assert(mc_set_dir(cards.c_str()));
+    assert(save::open_folder(cards.c_str()));
     const unsigned free = info(0);
     save_two_parts();
     move_first_part();
-    start(0, "/moved");
-    assert(call(0xf) == 0);
+    assert(card(0).remove("/moved") == 0);
     auto deleted = load(first);
     for (unsigned i = 4; i <= 7; ++i)
         assert(fat(deleted, i) == 0x7fffffff);
-    start(0, "/save/part2");
-    assert(call(0xf) == 0);
-    start(0, "/save");
-    assert(call(0xf) == 0 && info(0) == free);
+    assert(card(0).remove("/save/part2") == 0);
+    assert(card(0).remove("/save") == 0 && info(0) == free);
 }
 
 /** The format of one card leaves the card beside it alone. */
 void format_beside_another() {
     auto first = cards / "mc0.ps2", second = cards / "mc1.ps2";
     fake_disk().put(second, std::string(8388608, '\xff'));
-    assert(mc_set_dir(cards.c_str()) && mc_set_slots(true, true));
+    assert(save::open_folder(cards.c_str()) && save::insert(true, true));
     auto isolated = load(second);
-    start();
-    assert(call(0x11) == 0);
-    assert(mc_set_dir(cards.c_str()) && info(0, false) == 0);
+    assert(card(0).format(false) == 0);
+    assert(save::open_folder(cards.c_str()) && info(0, false) == 0);
     assert(open_file(0, "/lost", 0x203) < 0);
     assert(load(second) == isolated);
     assert(fake_disk().files.size() == 2);
@@ -271,22 +238,21 @@ void format_beside_another() {
 void format_an_erased_card() {
     auto first = cards / "mc0.ps2";
     fake_disk().put(first, std::string(8650752, '\xff'));
-    assert(mc_set_dir(cards.c_str()) && info(0, false) == 0);
-    start();
-    assert(call(0x10) == 0 && info(0) == 8000);
+    assert(save::open_folder(cards.c_str()) && info(0, false) == 0);
+    assert(card(0).format(true) == 0 && info(0) == 8000);
     layout(load(first));
 }
 
 /** A card with parity refuses a changed bit and keeps the file as it is. */
 void damaged_parity_card() {
     auto path = cards / "mc0.ps2";
-    assert(mc_set_dir(cards.c_str()));
+    assert(save::open_folder(cards.c_str()));
     const auto image = load(path);
     for (auto index : {0, 512, 528 * 82 + 512, 528 * 1024 + 1}) {
         auto broken = image;
         broken[index] ^= 1;
         assert(dfs::sys::write_atomic(path, broken));
-        assert(!mc_set_dir(cards.c_str()) && load(path) == broken);
+        assert(!save::open_folder(cards.c_str()) && load(path) == broken);
     }
 }
 
@@ -294,7 +260,7 @@ void damaged_parity_card() {
 fs::path raw_card() {
     auto path = cards / "mc0.ps2";
     fake_disk().put(path, std::string(8388608, '\xff'));
-    ps2_mc::Card card;
+    mc::Card card;
     assert(card.mount(path) && card.format(true) == 0 && load(path).size() == 8388608);
     return path;
 }
@@ -307,7 +273,7 @@ void refuses_changed_bytes(std::initializer_list<unsigned> indexes) {
         auto broken = raw;
         broken[index] ^= 1;
         assert(dfs::sys::write_atomic(path, broken));
-        assert(!mc_set_dir(cards.c_str()) && load(path) == broken);
+        assert(!save::open_folder(cards.c_str()) && load(path) == broken);
     }
 }
 
@@ -319,7 +285,7 @@ void damaged_raw_super_block() {
 void damaged_raw_tables() {
     refuses_changed_bytes({8192, 9216, 82 * 512 + 64});
     const auto path = cards / "mc0.ps2";
-    assert(dfs::sys::write_atomic(path, "short") && !mc_set_dir(cards.c_str()));
+    assert(dfs::sys::write_atomic(path, "short") && !save::open_folder(cards.c_str()));
     assert(load(path) == "short");
 }
 
@@ -329,7 +295,7 @@ constexpr size_t big = 270 * 1024;
 /** Writes a long file to a new card without parity. */
 fs::path card_with_long_file() {
     const auto path = raw_card();
-    ps2_mc::Card card;
+    mc::Card card;
     assert(card.mount(path));
     assert(card.open("/big", 0x203, 7) == 7);
     std::vector<uint8_t> bytes(big, 0xa5);
@@ -341,7 +307,7 @@ fs::path card_with_long_file() {
 /** A damaged cluster chain is refused. */
 void damaged_chains() {
     const auto path = card_with_long_file();
-    ps2_mc::Card card;
+    mc::Card card;
     auto large = load(path);
     // Make the second data cluster refer to itself, then cross-link it with the root.
     for (unsigned link : {0x80000003u, 0x80000000u, 0x80001fffu, 0xffffffffu}) {
@@ -356,7 +322,7 @@ void damaged_chains() {
 /** Reading to the end of a long file, a full card and a truncation. */
 void full_card_and_truncation() {
     const auto path = card_with_long_file();
-    ps2_mc::Card card;
+    mc::Card card;
     std::vector<uint8_t> bytes(big, 0xa5);
     assert(card.mount(path) && card.open("/big", 3, 8) == 8);
     assert(card.seek(8, -1, 2) == int(bytes.size() - 1));
@@ -374,7 +340,7 @@ void full_card_and_truncation() {
 /** Folder moves, the two formats and a write that the host refuses. */
 void moves_and_refused_writes() {
     const auto path = raw_card();
-    ps2_mc::Card card;
+    mc::Card card;
     assert(card.mount(path));
     assert(card.open("/a", 0x40, 10) == 0);
     assert(card.open("/a/b", 0x40, 10) == 0);
@@ -403,12 +369,11 @@ void settings_apart_from_cards() {
     next.fov = 65;
     assert(options.request(next).empty());
     auto settings = load(profile / "user" / "config.cfg");
-    assert(mc_set_dir(cards.c_str()));
+    assert(save::open_folder(cards.c_str()));
     assert(open_file(0, "/config.cfg", 1) < 0);
     int fd = open_file(0, "/save", 0x203);
     assert(fd >= 0);
-    start(fd);
-    assert(call(3) == 0);
+    assert(close_file(fd) == 0);
     assert(load(cards / "mc0.ps2").find("config.cfg") == std::string::npos);
     assert(load(profile / "user" / "config.cfg") == settings);
     auto before = load(cards / "mc0.ps2");
@@ -423,13 +388,13 @@ void card_folders() {
     // Windows defaults memcards under LOCALAPPDATA/DutyFree2000/memcards so read-only Program Files
     // boots cleanly.
     fs::path fake_lad = root / "local_app_data";
-    assert(mc_resolve_dir({nullptr, fake_lad.c_str(), true}) ==
+    assert(save::folder({nullptr, fake_lad.c_str(), true}) ==
            fake_lad / "DutyFree2000" / "memcards");
-    assert(mc_resolve_dir({"", fake_lad.c_str(), true}) == fake_lad / "DutyFree2000" / "memcards");
-    assert(mc_resolve_dir({"/custom/mc", fake_lad.c_str(), true}) == fs::path("/custom/mc"));
-    assert(mc_resolve_dir({nullptr, nullptr, true}) == fs::path("memcards"));
-    assert(mc_resolve_dir({nullptr, "", true}) == fs::path("memcards"));
-    assert(mc_resolve_dir({nullptr, fake_lad.c_str(), false}) == fs::path("memcards"));
+    assert(save::folder({"", fake_lad.c_str(), true}) == fake_lad / "DutyFree2000" / "memcards");
+    assert(save::folder({"/custom/mc", fake_lad.c_str(), true}) == fs::path("/custom/mc"));
+    assert(save::folder({nullptr, nullptr, true}) == fs::path("memcards"));
+    assert(save::folder({nullptr, "", true}) == fs::path("memcards"));
+    assert(save::folder({nullptr, fake_lad.c_str(), false}) == fs::path("memcards"));
 
     // Portable mode keeps settings and memcards beside the executable whenever portable.txt exists.
     fs::path portable_root = root / "portable_dir";
@@ -442,44 +407,42 @@ void card_folders() {
     assert(dfs::sys::resolve_portable_dir(edition).empty());
     fake_disk().put(edition / "version.json", "{}");
     assert(dfs::sys::resolve_preferences_dir(edition, profile) == edition);
-    assert(mc_resolve_dir({nullptr, nullptr, false, dfs::sys::resolve_portable_dir(edition)}) ==
+    assert(save::folder({nullptr, nullptr, false, dfs::sys::resolve_portable_dir(edition)}) ==
            edition / "user" / "memcards");
     auto detected_portable = dfs::sys::resolve_portable_dir(portable_root);
     assert(detected_portable == portable_root);
     assert(dfs::sys::resolve_preferences_dir(portable_root, profile) == portable_root);
-    assert(mc_resolve_dir({nullptr, fake_lad.c_str(), true, detected_portable}) ==
+    assert(save::folder({nullptr, fake_lad.c_str(), true, detected_portable}) ==
            portable_root / "user" / "memcards");
-    assert(mc_resolve_dir({nullptr, nullptr, false, detected_portable}) ==
+    assert(save::folder({nullptr, nullptr, false, detected_portable}) ==
            portable_root / "user" / "memcards");
-    assert(mc_resolve_dir({"/custom/mc", fake_lad.c_str(), true, detected_portable}) ==
+    assert(save::folder({"/custom/mc", fake_lad.c_str(), true, detected_portable}) ==
            fs::path("/custom/mc"));
 
     // Linux non-portable installs default memcards under writable
     // XDG_DATA_HOME/dutyfree2000/memcards.
     fs::path fake_xdg = root / "xdg_data_home";
     fs::path fake_home = root / "fake_home";
-    assert(mc_resolve_dir({nullptr, nullptr, false, {}, fake_xdg.c_str(), fake_home.c_str()}) ==
+    assert(save::folder({nullptr, nullptr, false, {}, fake_xdg.c_str(), fake_home.c_str()}) ==
            fake_xdg / "dutyfree2000" / "memcards");
-    assert(mc_resolve_dir({"", nullptr, false, {}, "", fake_home.c_str()}) ==
+    assert(save::folder({"", nullptr, false, {}, "", fake_home.c_str()}) ==
            fake_home / ".local" / "share" / "dutyfree2000" / "memcards");
-    assert(mc_resolve_dir(
+    assert(save::folder(
                {"/custom/linux/mc", nullptr, false, {}, fake_xdg.c_str(), fake_home.c_str()}) ==
            fs::path("/custom/linux/mc"));
-    assert(mc_resolve_dir({nullptr, nullptr, false, detected_portable, fake_xdg.c_str(),
-                           fake_home.c_str()}) == portable_root / "user" / "memcards");
+    assert(save::folder({nullptr, nullptr, false, detected_portable, fake_xdg.c_str(),
+                         fake_home.c_str()}) == portable_root / "user" / "memcards");
 
     // The card is made in the folder that was resolved, and nowhere beside the program.
-    auto win_cards = mc_resolve_dir({nullptr, fake_lad.c_str(), true});
-    assert(mc_set_dir(win_cards.c_str()));
+    auto win_cards = save::folder({nullptr, fake_lad.c_str(), true});
+    assert(save::open_folder(win_cards.c_str()));
     assert(fake_disk().has(fake_lad / "DutyFree2000" / "memcards" / "mc0.ps2"));
     assert(!fake_disk().has("memcards"));
-    mc_reset_state();
 #if !defined(_WIN32) && !defined(__ANDROID__)
     assert(setenv("XDG_DATA_HOME", fake_xdg.c_str(), 1) == 0);
-    assert(mc_set_dir(nullptr));
+    assert(save::open_folder(nullptr));
     assert(fake_disk().has(fake_xdg / "dutyfree2000" / "memcards" / "mc0.ps2"));
     assert(!fake_disk().has("memcards"));
-    mc_reset_state();
 #endif
 }
 } // namespace

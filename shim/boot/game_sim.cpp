@@ -15,9 +15,9 @@
 extern "C" {
 #include "g_rng.h"
 }
-#include "iop/mc.h"
 #include "shim.h"
 #include "sys/sys_public.h"
+#include "sys/sys_save.h"
 #include "sys/sys_time.h"
 #include <algorithm>
 #include <charconv>
@@ -369,7 +369,7 @@ std::unique_ptr<match::Match> open_match(const Engine &engine, unsigned mode, ui
     setup.rules = std::string(game_version()) + "|ragdoll " + engine.get(kRagdollCvar) +
                   "|footik " + engine.get(kFootIkCvar) + "|corpsefade " +
                   engine.get(kCorpseFadeCvar) + "|cast" + cast::rules();
-    if (!mc_set_slots(false, false)) {
+    if (!sys::save::insert(false, false)) {
         throw std::runtime_error("Cannot take the memory cards out");
     }
     return std::make_unique<match::Match>(setup, ops());

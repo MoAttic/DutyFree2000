@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "iop/mc.h"
+#include "iop/cd.h"
 #include "shim.h"
 #include "sys/sys_report.h"
 #include <cstdio>
@@ -12,9 +12,6 @@ constexpr int kMaxZeroAnswerLogs = 60;
 /** Routes one SIF RPC call to the IOP server that owns the id and completes it. */
 bool iop_rpc(const IopCall &call) {
     if (cd_serve(call)) {
-        return true;
-    }
-    if (mc_serve(call)) {
         return true;
     }
     if (call.recv && call.rsize) {

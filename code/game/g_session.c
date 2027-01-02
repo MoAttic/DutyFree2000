@@ -5,11 +5,11 @@
 /** The guest byte sizes of a profile, a zoom box and a room light. */
 enum { kSignonBytes = 2936, kZoomBoxBytes = 40, kRoomLightBytes = 28 };
 
-/** The counts the loops walk: mine slots, memory profiles and memory card slots. */
-enum { kMineSlots = 20, kProfileLimit = 144, kCardSlots = 8 };
+/** The counts the loops walk: mine slots and memory profiles. */
+enum { kMineSlots = 20, kProfileLimit = 144 };
 
-/** The profile marker in the memory info, and the least a card entry needs to count. */
-enum { kProfileUsedMarker = 8, kCardMinimum = 4 };
+/** The profile marker in the memory info. */
+enum { kProfileUsedMarker = 8 };
 
 /** The cluster size in bytes and in bits, and the cluster count of an early save. */
 enum { kClusterBytes = 1024, kClusterShift = 10, kEarlyClusterFactor = 3 };
@@ -34,23 +34,6 @@ int dfs_hasMines(GuestLoop loop, const uint32_t *mines) {
     return 0;
 }
 
-/** Counts the used profiles or finds the first free slot, advancing the loop between reads. */
-int dfs_signonCount(GuestLoop loop, const Signon *profiles, int limit, int findFree) {
-    // The free-slot search branches before reading the next name.
-    // The count branches only after finding a nonempty name.
-    for (int i = 0; i < limit; ++i) {
-        if (i && findFree) {
-            loop.advance(loop.runtime);
-        }
-        if (!profiles[i].name[0]) {
-            return i;
-        }
-        if (i && !findFree) {
-            loop.advance(loop.runtime);
-        }
-    }
-    return findFree ? -1 : limit;
-}
 /** Counts the memory card profiles that carry the used marker. */
 int dfs_memoryProfiles(GuestLoop loop, const Signon *profiles, const uint32_t *info) {
     int count = 0;
@@ -59,17 +42,6 @@ int dfs_memoryProfiles(GuestLoop loop, const Signon *profiles, const uint32_t *i
             loop.advance(loop.runtime);
         }
         count += info[(size_t)2 * (size_t)i] == kProfileUsedMarker;
-    }
-    return count;
-}
-/** Counts the memory card slots that hold enough to count. */
-int dfs_cardCount(GuestLoop loop, const int32_t *cards) {
-    int count = 0;
-    for (int i = 0; i < kCardSlots; i++) {
-        if (i) {
-            loop.advance(loop.runtime);
-        }
-        count += cards[i] >= kCardMinimum;
     }
     return count;
 }

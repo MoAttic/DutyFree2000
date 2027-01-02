@@ -12,8 +12,7 @@ add_library(dfs_shim STATIC
   shim/boot/game_cast.cpp shim/boot/cast_exit.cpp shim/boot/disc_files.cpp
   shim/boot/game_level.cpp shim/boot/game_demo.cpp shim/boot/game_menu_art.cpp
   shim/boot/game_open_packs.cpp
-  shim/iop/cd.cpp shim/iop/mc.cpp
-  shim/iop/ps2_mc_fs.cpp
+  shim/iop/cd.cpp
   shim/vu/vif.cpp shim/ee/guest_libc.cpp ${DFS_VU1_SOURCES})
 target_include_directories(dfs_shim PUBLIC shim)
 # The GS queue test builds the queue source alone, and the queue names the sys GPU types.
@@ -35,6 +34,3 @@ target_link_libraries(dfs_shim PUBLIC dfs_renderer dfs_game motech_participant m
                       PRIVATE motech_jolt motech_ozz motech_netudp)
 # Every machine of a match computes the same bits, so no two operations fuse into one.
 set_source_files_properties(shim/boot/game_bodies.cpp shim/boot/game_figure.cpp shim/boot/game_anatomy.cpp shim/boot/game_feet.cpp shim/boot/game_hands.cpp shim/boot/game_level.cpp PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
-if(WIN32)
-  target_link_libraries(dfs_shim PRIVATE shell32 ole32 uuid)
-endif()

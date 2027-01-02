@@ -22,7 +22,6 @@ extern "C" {
 #include "g_public.h"
 #include "iop/audio_disc.h"
 #include "iop/cd.h"
-#include "iop/mc.h"
 #include "ps2_runtime.h"
 #include "qcommon/com_fs.h"
 #include "qcommon/com_pack.h"
@@ -32,6 +31,7 @@ extern "C" {
 #include "sys/sys_diagnostics.h"
 #include "sys/sys_presenter.h"
 #include "sys/sys_report.h"
+#include "sys/sys_save.h"
 #include "sys/sys_tap.h"
 #include "sys/sys_threads.h"
 #include "sys/sys_time.h"
@@ -426,7 +426,8 @@ static void start_devices(const dfs::sys::Diagnostics &diag) {
     pad_script(diag.pad_profile.empty() ? nullptr : diag.pad_profile.c_str(), script);
     game_set_rumble(pad_rumble);
     k_tick_hook = report_pad;
-    if (!mc_set_dir(diag.memory_card_dir.empty() ? nullptr : diag.memory_card_dir.c_str())) {
+    if (!dfs::sys::save::open_folder(diag.memory_card_dir.empty() ? nullptr
+                                                                  : diag.memory_card_dir.c_str())) {
         throw std::runtime_error(
             "Cannot mount mc0.ps2. Check the image and directory permissions.");
     }
@@ -518,10 +519,10 @@ static void configure_renderer([[maybe_unused]] const dfs::sys::Diagnostics &dia
     g_data_folder = std::filesystem::path(program).parent_path();
     dfs::renderer::use_engine(std::move(engine));
     dfs::renderer::configure({guest_options_context, k_exclude_host_menu_time, options_version(),
-                              mc_set_slots, open_host, guest_options_page, guest_in_gameplay,
-                              set_guest_view, dfs::sim::apply_bodies, guest_light_site,
-                              game_take_menu_wallpaper, game_menu_clouds, dfs::look::late,
-                              play_menu_sound, guest_menu_waits});
+                              dfs::sys::save::insert, open_host, guest_options_page,
+                              guest_in_gameplay, set_guest_view, dfs::sim::apply_bodies,
+                              guest_light_site, game_take_menu_wallpaper, game_menu_clouds,
+                              dfs::look::late, play_menu_sound, guest_menu_waits});
     game_set_room_hooks({dfs::renderer::rooms_take, heard_room_view, dfs::renderer::rooms_draw,
                          mark_world, dfs::renderer::world_rests});
     offer_support_screen(diag);

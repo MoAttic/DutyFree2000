@@ -77,7 +77,6 @@ constexpr uint32_t signonarray[] = {0x003AE5C8, 0x003A2790, 0x003C8818};
 constexpr uint32_t signoninfo[] = {0x0032E1C8, 0x00322F40, 0x0032E548};
 constexpr uint32_t pcarray[] = {0x0031DF88, 0x00312CC8, 0x0031E308};
 constexpr uint32_t unlock_playable_chrs[] = {0x003331D8, 0x00327FB0, 0x00333558};
-constexpr uint32_t unlockedEx[] = {0x002251A8, 0x002243D8, 0x00225198};
 constexpr uint32_t unlock_challengemode[] = {0x00333858, 0x00328630, 0x00333BD8};
 constexpr uint32_t demoheader[] = {0x003AE748, 0x003A2958, 0x003C8998};
 constexpr uint32_t gamestate[] = {0x003AE59C, 0x003A276C, 0x003C87EC};
@@ -213,12 +212,6 @@ struct WeaponsProfiles : NativeVectors {
         assert(run(signonFileGetFree, Integer, {profiles}) == 5);
         assert(run(signonGetFree, Integer, {}) == 5);
         assert(run(signonFileSize, Integer, {}) == 0xb798);
-        g_ps2RecompiledFunctionTable[(unlockedEx[index] - 0x200000) / 4] =
-            [](uint8_t *mem, R5900Context *c, PS2Runtime *) {
-                assert(!getRegU32(c, 5));
-                c->r[2] = _mm_cvtsi32_si128(mem[getRegU32(c, 4)] == 1);
-                c->pc = getRegU32(c, 31);
-            };
         word(unlock_playable_chrs[index] + 16, 2);
         ram[pcarray[index] + 1] = 1;
         assert(run(chrPlayable, Integer, {1}) == 1);

@@ -2,11 +2,22 @@
 #pragma once
 #include "g_guest.h"
 
-/** The native functions of front/mcseq.c. */
+/** The native functions of front/mcseq.c, which are all of them. */
 struct McseqUnit : GuestCall {
+    void mcseqSlotMakeName();
+    void mcseqSlotGetLongName();
+    void mcseqSlotGetShortName();
+    void mcseqTick();
+    void mcseqWindowSet();
+    void mcseqPageDraw();
+    void mcseqPageTick();
+    void mcseqWindowOpen();
     void mcseqWindowClose();
     void mcseqGetRequiredSpace();
     void mcseqGetResult();
+    void mcseqGetState();
+    void mcseqLoad();
+    void mcseqSave();
     void mcseqController();
     void mcseqAddOption();
     void mcseqPollLoop();
@@ -16,4 +27,6 @@ struct McseqUnit : GuestCall {
     void mcseqSetCurCard();
     void mcseqGetNumCards();
     void mcseqMake();
+    void mcseqMessage();
+    void mcseqGetMsg();
 };
