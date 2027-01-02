@@ -7,6 +7,7 @@ struct DlUnit : GuestCall {
     void dlSetFixedRGBA();
     void dlPushDmaTag();
     void dlPopDmaTag();
+    void dlFillRectangle();
 };
 
 /** Appends a packet that names a native draw to the draw list of the guest, taking the room for

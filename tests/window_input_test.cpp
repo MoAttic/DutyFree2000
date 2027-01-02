@@ -114,7 +114,7 @@ void poll(OptionsContext context = OptionsContext::Unavailable) {
 /** One PS2 field: each player commits its buttons before the guest reads its pad. */
 void field() {
     constexpr MoTechTickRate rate = {60000, 1001 * MOTECH_NS_PER_SECOND};
-    for (unsigned player = 0; player < kInputPlayers; ++player) {
+    for (unsigned player = 0; player < kNewSeats; ++player) {
         binding::pads().commit(player, rate);
     }
 }

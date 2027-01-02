@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace {
 /** The error of a settings file that will not write. */
@@ -35,9 +36,9 @@ template <class List> std::string join(const List &values) {
     return out;
 }
 
-/** Reads exactly the whole numbers a list holds, one space apart, each from low to high. */
+/** Reads as many whole numbers as a list holds, one space apart, each from low to high. */
 template <class List> bool split(std::string_view text, List &out, int low, int high) {
-    List parsed{};
+    List parsed = out;
     const char *at = text.data();
     const char *const end = at + text.size();
     for (auto it = parsed.begin(); it != parsed.end(); ++it) {
@@ -59,6 +60,16 @@ template <class List> bool split(std::string_view text, List &out, int low, int 
         return false;
     }
     out = parsed;
+    return true;
+}
+
+/** Reads one number for each seat, for any number of seats from one on. */
+template <class T> bool split_seats(std::string_view text, std::vector<T> &out, int low, int high) {
+    std::vector<T> seats(static_cast<size_t>(std::ranges::count(text, ' ')) + 1);
+    if (!split(text, seats, low, high)) {
+        return false;
+    }
+    out = std::move(seats);
     return true;
 }
 
@@ -269,11 +280,13 @@ std::vector<Slot> build_slots() {
     }
     all.push_back({"devices", [](const TsOptions &options) { return join(options.devices); },
                    [](TsOptions &options, const char *text) {
-                       return split(text, options.devices, -1, std::numeric_limits<int>::max());
+                       return split_seats(text, options.devices, -1,
+                                          std::numeric_limits<int>::max());
                    }});
-    all.push_back(
-        {"plugged", [](const TsOptions &options) { return join(options.plugged); },
-         [](TsOptions &options, const char *text) { return split(text, options.plugged, 0, 1); }});
+    all.push_back({"plugged", [](const TsOptions &options) { return join(options.plugged); },
+                   [](TsOptions &options, const char *text) {
+                       return split_seats(text, options.plugged, 0, 1);
+                   }});
     for (size_t scheme = 0; scheme < TsOptions{}.bindings.size(); ++scheme) {
         for (size_t action = 0; action < options_actions().size(); ++action) {
             all.push_back(binding_slot(scheme, action));

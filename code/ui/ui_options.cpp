@@ -24,8 +24,10 @@ static constexpr int kRenderScaleLast = kMaxInt - kMaxInt % kRenderScaleStep;
 static constexpr size_t ix(int index) {
     return static_cast<size_t>(index);
 }
-/** How many players the assignment rows cover. */
-static constexpr int kPlayerCount = static_cast<int>(kInputPlayers);
+/** How many players the assignment rows cover: every seat of the options. */
+static int player_count(const TsOptions &options) {
+    return static_cast<int>(options.devices.size());
+}
 /** How many bindable actions the action row cycles through. */
 static constexpr int kActionCount = static_cast<int>(kBindableActions);
 /** The rumble strength the identify row uses to show which device is which. */
@@ -683,7 +685,7 @@ void OptionsMenu::reset_enhanced() {
 static void give_device(TsOptions &options, int player, int direction, int count) {
     int &device = options.devices[ix(player)];
     device = (std::clamp(device + 1, 0, count) + direction + count + 1) % (count + 1) - 1;
-    for (int other = 0; other < kPlayerCount; ++other) {
+    for (int other = 0; other < player_count(options); ++other) {
         if (other != player && options.devices[ix(other)] == device) {
             options.devices[ix(other)] = -1;
         }
@@ -694,7 +696,7 @@ static void give_device(TsOptions &options, int player, int direction, int count
 void OptionsMenu::add_player_rows(std::vector<Row> &rows, const TsOptions &options) {
     const bool assignable = context_ == OptionsContext::Main;
     const char *const manual_why = assignable ? "Set Assignment to Manual" : kMainMenuOnly;
-    for (int player = 0; player < kPlayerCount; ++player) {
+    for (int player = 0; player < player_count(options); ++player) {
         add(rows, "Player " + std::to_string(player + 1),
             device_name(assigned_device(options, player)),
             [this, player](int direction) {
@@ -718,18 +720,20 @@ void OptionsMenu::add_player_rows(std::vector<Row> &rows, const TsOptions &optio
 /** Appends the rows that plug the pad of each player in and show which device is which. */
 void OptionsMenu::add_port_rows(std::vector<Row> &rows, const TsOptions &options) {
     const bool assignable = context_ == OptionsContext::Main;
-    for (int player = 0; player < kPlayerCount; ++player) {
+    for (int player = 0; player < player_count(options); ++player) {
         add(rows, "Player " + std::to_string(player + 1) + " plug",
-            options.plugged[ix(player)] ? "On" : "Off",
+            options.seat_plugged(ix(player)) ? "On" : "Off",
             [this, player](int) {
                 auto next = store_.effective();
-                next.plugged[ix(player)] = !next.plugged[ix(player)];
+                next.plug(ix(player), !next.seat_plugged(ix(player)));
                 change(next);
             },
             {assignable, true, kMainMenuOnly});
     }
+    const int count = player_count(options);
+    player_ = std::min(player_, count - 1); // the settings may have lost the seat
     add(rows, "Identify player", std::to_string(player_ + 1),
-        [this](int direction) { player_ = (player_ + direction + kPlayerCount) % kPlayerCount; },
+        [this, count](int direction) { player_ = (player_ + direction + count) % count; },
         {assignable, true, kMainMenuOnly});
     add(rows, "Identify device", device_name(assigned_device(options, player_)),
         [this, device = assigned_device(options, player_)](int) {

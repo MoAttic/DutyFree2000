@@ -31,7 +31,7 @@ static void frame(const InputOptions &options, const binding::Assignment &device
     while (api.poll_sensor(api.self, &reading) == 1)
         pads.sense(reading);
     pads.present_later(options, use_mouse);
-    for (unsigned player = 0; player < kInputPlayers; ++player)
+    for (unsigned player = 0; player < devices.size(); ++player)
         pads.commit(player, kFieldRate);
     input.end_frame();
 }
@@ -49,7 +49,7 @@ static void host_input_reaches_the_guest_pads() {
     options.bindings[0][14][0] = InputOptions::default_binding;
     options.bindings[0][8][0] = InputOptions::default_binding;
     options.bindings[1][11][0] = binding::rt;
-    binding::Assignment one{};
+    binding::Assignment one(kNewSeats);
     one[0] = {true, true, 0};
     auto &input = host_input();
     PadSnapshot pad{};
@@ -136,7 +136,7 @@ static void host_input_reaches_the_guest_pads() {
     frame(options, one, {pad});
     assert(pad_held(0) == 0x0800);
     // A second gamepad drives the second player only, and a held one survives a new assignment.
-    binding::Assignment two{};
+    binding::Assignment two(kNewSeats);
     two[0] = {true, true, 1};
     two[1] = {true, false, 0};
     frame(options, two, {pad, PadSnapshot{}});
@@ -153,7 +153,7 @@ static void host_input_reaches_the_guest_pads() {
 static InputOptions mouse_options(binding::Assignment &devices) {
     InputOptions options{};
     options.look_sensitivity = options.mouse_sensitivity = options.vertical_ratio = 100;
-    devices = {};
+    devices.assign(kNewSeats, {});
     devices[0] = {true, true, -1};
     pad_clear();
     host_input().release_all();
@@ -164,7 +164,7 @@ static InputOptions mouse_options(binding::Assignment &devices) {
 /** The left mouse button fires, on R2, and the right one is the alternate fire, on R1. */
 static void the_mouse_buttons_fire() {
     constexpr int left = 1, right = 3, r2 = 1 << 9, r1 = 1 << 11;
-    binding::Assignment one{};
+    binding::Assignment one(kNewSeats);
     InputOptions options = mouse_options(one);
     for (auto &action : options.bindings[0])
         action[0] = InputOptions::default_binding;
@@ -185,7 +185,7 @@ static void the_mouse_buttons_fire() {
 
 /** A slow picture may run two ticks on the input of one frame. Only the first turns the view. */
 static void a_frame_of_two_ticks_turns_once() {
-    binding::Assignment one{};
+    binding::Assignment one(kNewSeats);
     const InputOptions options = mouse_options(one);
     host_input().motion(10, 0);
     frame(options, one, {});
@@ -195,7 +195,7 @@ static void a_frame_of_two_ticks_turns_once() {
 }
 
 static void a_free_mouse_turns_nothing() {
-    binding::Assignment one{};
+    binding::Assignment one(kNewSeats);
     const InputOptions options = mouse_options(one);
     host_input().motion(1000, -1000);
     frame(options, one, {}, false);
@@ -248,7 +248,7 @@ static InputOptions gyro_options(binding::Assignment &devices) {
 
 /** The stick, the mouse and the gyro turn the view in one tick, and none takes from another. */
 static void the_stick_and_the_gyro_turn_together() {
-    binding::Assignment one{};
+    binding::Assignment one(kNewSeats);
     InputOptions options = gyro_options(one);
     PadSnapshot pad{};
     pad.axes = {0, 0, 32767, -32768};
@@ -271,7 +271,7 @@ static void the_stick_and_the_gyro_turn_together() {
 
 /** The scales and the two flips shape the turn, each axis by itself, and leave the stick alone. */
 static void the_gyro_settings_shape_the_turn() {
-    binding::Assignment one{};
+    binding::Assignment one(kNewSeats);
     InputOptions options = gyro_options(one);
     const auto turn = [&] {
         spin(kFirstPad, {1, 1, 0});
@@ -306,7 +306,7 @@ static void the_gyro_settings_shape_the_turn() {
 /** A gamepad that lies flat turns the view around the vertical of the room in Player space, and
  *  around its own up axis in Local space. */
 static void the_space_picks_the_axis() {
-    binding::Assignment one{};
+    binding::Assignment one(kNewSeats);
     InputOptions options = gyro_options(one);
     host_input().sensor({1, kFirstPad, MOTECH_INPUT_ACCEL, {0, 0, 9.8f}});
     spin(kFirstPad, {0, 0, 1});
@@ -322,7 +322,7 @@ static void the_space_picks_the_axis() {
 
 /** Each mode listens to what it names: nothing, the aim of the guest or the Gyro button. */
 static void the_mode_picks_when_the_gyro_turns() {
-    binding::Assignment one{};
+    binding::Assignment one(kNewSeats);
     InputOptions options = gyro_options(one);
     const auto turns = [&](int mode, bool button) {
         options.gyro_mode = mode;
@@ -350,7 +350,7 @@ static void the_mode_picks_when_the_gyro_turns() {
 /** Each gamepad turns the view of its own player. A reading outside of play, of an unknown gamepad
  *  or without a number turns none, and a new gamepad in a seat starts anew. */
 static void readings_find_their_player() {
-    binding::Assignment two{};
+    binding::Assignment two(kNewSeats);
     const InputOptions options = gyro_options(two);
     two[1] = {true, false, 1, kSecondPad};
     const std::vector<PadSnapshot> pads(2);
@@ -491,6 +491,31 @@ static void a_gameplay_hold_silences_engine_sounds() {
     audio_plugin(nullptr);
 }
 
+/** Every seat reads its own gamepad, for any number of seats, and a seat that goes lets go. */
+static void every_seat_has_its_own_gamepad() {
+    InputOptions options{};
+    options.bindings[1][11][0] = binding::rt;
+    for (const unsigned seats : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 17u}) {
+        binding::Assignment all(seats);
+        for (unsigned seat = 0; seat < seats; ++seat)
+            all[seat] = {true, false, static_cast<int>(seat)};
+        for (const unsigned held : {0u, seats / 2, seats - 1}) {
+            std::vector<PadSnapshot> gamepads(seats);
+            gamepads[held].buttons = 1u << binding::right_trigger;
+            frame(options, all, gamepads);
+            for (unsigned seat = 0; seat < seats; ++seat) {
+                assert(pad_connected(seat));
+                assert(pad_input(0, seat).buttons == (seat == held ? 0x0800 : 0));
+            }
+        }
+        frame(options, binding::Assignment(1), {});
+        assert(!pad_connected(seats - 1) && !pad_input(0, seats - 1).buttons);
+        host_input().mute({});
+        binding::pads().release();
+        pad_clear();
+    }
+}
+
 static int test_main() {
     pad_clear();
     assert(pad_script("3:2:start+lx=255") == 1);
@@ -507,6 +532,7 @@ static int test_main() {
     assert(binding::defaults(1, 14)[0] == binding::pad);
 
     host_input_reaches_the_guest_pads();
+    every_seat_has_its_own_gamepad();
     the_mouse_buttons_fire();
     a_frame_of_two_ticks_turns_once();
     a_free_mouse_turns_nothing();

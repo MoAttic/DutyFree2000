@@ -92,6 +92,12 @@ inline constexpr size_t kPadAxisCount = 6;
  *  the game draws: 4 by 3, or with widescreen no narrower than 16 by 9 and no wider than 32 by 9.
  */
 Rect fit_output(Size output, bool widescreen);
+/** The part of a screen that one view of a split screen gets, for any number of views. The views
+ *  stand in rows and take the shape nearest to the whole screen, so two share it as an upper and a
+ *  lower half and four as quarters. Neighbors share an edge. A view past the count gets a place
+ * that the last row leaves empty. Throws when there is none and for more views than the screen has
+ * room for. */
+Rect split_view(Size screen, uint32_t views, uint32_t view);
 /** A size turned by quarter turns: an odd turn swaps width and height. */
 Size turned_size(Size size, uint32_t turns);
 /** Keeps the turn of the picture in force, which the window size and the pointer follow. */

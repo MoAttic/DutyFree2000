@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <stdexcept>
 
 namespace dfs::sys {
 namespace {
@@ -50,6 +51,30 @@ Rect fit_output(Size output, bool widescreen) {
     }
     const Rect dest{0, 0, std::min(whole(fit.w), all.w), std::min(whole(fit.h), all.h)};
     return {(all.w - dest.w) / 2, (all.h - dest.h) / 2, dest.w, dest.h};
+}
+
+Rect split_view(Size screen, uint32_t views, uint32_t view) {
+    MoTechViewportGridSpec spec{};
+    spec.area = {0, 0, screen.w, screen.h};
+    spec.count = views;
+    const bool shaped =
+        motech_viewport_aspect(static_cast<float>(screen.w), static_cast<float>(screen.h),
+                               &spec.cell_aspect) == MOTECH_OK;
+    MoTechViewportGridLayout grid{};
+    if (!shaped || motech_viewport_grid_plan(&spec, &grid) != MOTECH_OK) {
+        throw std::invalid_argument("The screen cannot be split into so many views");
+    }
+    // The empty places of the last row count as views of the same grid.
+    spec.columns = grid.columns;
+    spec.count = grid.columns * grid.rows;
+    if (motech_viewport_grid_plan(&spec, &grid) != MOTECH_OK) {
+        throw std::logic_error("A full grid does not fit where its rows did");
+    }
+    MoTechViewportCell cell{};
+    if (motech_viewport_grid_cell(&grid, view, &cell) != MOTECH_OK) {
+        throw std::invalid_argument("The split screen has no such view");
+    }
+    return {cell.scissor.px_x, cell.scissor.px_y, cell.scissor.px_w, cell.scissor.px_h};
 }
 
 float view_aspect_scale(Size output, bool widescreen) {

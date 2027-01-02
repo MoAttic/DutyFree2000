@@ -52,7 +52,10 @@ PromptImage pad_icon(char letter, Rgba8 ink) {
 } // namespace
 
 void MenuDevices::assign(unsigned port, std::optional<MenuPad> pad) {
-    if (port >= ports_.size() || ports_[port] == pad) {
+    if (port >= ports_.size()) {
+        ports_.resize(size_t{port} + 1);
+    }
+    if (ports_[port] == pad) {
         return;
     }
     ports_[port] = pad;

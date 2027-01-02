@@ -120,6 +120,7 @@ StatsGetMin	game/stats.c	0x00221338	0x00220598	0x00221328	mapped
 StatsGetAverage	game/stats.c	0x002213D8	0x00220638	0x002213C8	mapped
 playerTick	player/player.c	0x00281248	0x0027E1F0	0x00281570	promoted
 playerSetStartPos	player/player.c	0x0027F138	0x0027C100	0x0027F460	promoted
+playerSetWindow	player/player.c	0x0027EFB0	0x0027BF78	0x0027F2D8	promoted
 camSetMode	cam/cam.c	0x0027E310	0x0027B2D8	0x0027E638	promoted
 camGetMode	cam/cam.c	0x0027E318	0x0027B2E0	0x0027E640	promoted
 timePause	util/timer.c	0x002B6818	0x002B2E90	0x002B6B80	promoted
@@ -533,6 +534,7 @@ roomlightSet	fx/roomlight.c	0x002A7FE8	0x002A4F58	0x002A8340	promoted
 dlSetFixedRGBA	em/dl.c	0x002B7EA0	0x002B4550	0x002B8208	promoted
 dlPushDmaTag	em/dl.c	0x002B9018	0x002B56A8	0x002B9380	promoted
 dlPopDmaTag	em/dl.c	0x002B9028	0x002B56B8	0x002B9390	promoted
+dlFillRectangle	em/dl.c	0x002B8420	0x002B4AB0	0x002B8788	promoted
 timeMake	util/timer.c	0x002B6630	0x002B2CA8	0x002B6998	promoted
 timeTickRetrace	util/timer.c	0x002B6650	0x002B2CC8	0x002B69B8	promoted
 propNeedsBoundsCalculating	prop/prop.c	0x002684D8	0x00265740	0x00268808	promoted

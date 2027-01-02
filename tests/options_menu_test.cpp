@@ -222,6 +222,24 @@ static void presses_are_heard() {
     assert(heard(menu, OptionsKey::Back) == none && !menu.open());
 }
 
+// The Players page has a row for every seat, for any number of them, and each seat has its own
+// plug.
+static void every_seat_has_its_rows() {
+    for (const size_t seats : {1u, 2u, 4u, 5u, 9u}) {
+        Fake settings;
+        settings.value.devices.assign(seats, -1);
+        OptionsMenu menu(settings);
+        menu.open(OptionsContext::Main);
+        visit(menu, 2, 0);
+        size_t players = 0;
+        for (const auto &row : menu.rows())
+            players += row.label.starts_with("Player ") ? 1 : 0;
+        assert(players == seats);
+        settings.value.plug(seats - 1, false);
+        assert(!settings.value.seat_plugged(seats - 1) && settings.value.seat_plugged(seats));
+    }
+}
+
 // A value with no room beside its label is cut, and the help line shows it whole.
 static void long_values_show_in_the_help() {
     Fake settings;
@@ -997,7 +1015,8 @@ int main() {
     auto prior = saved_text(file);
     for (const char *bad :
          {"seta fov 5.5", "seta fov 7", "seta fov 115", "seta fov -5", "seta fov \"\"",
-          "seta devices 0", "seta devices \"0 1 2 3 4\"", "seta bind_key_start \"1\""})
+          "seta devices \"\"", "seta devices \"0  1\"", "seta devices \"0 1 \"",
+          "seta plugged \"1 2\"", "seta bind_key_start \"1\""})
         assert(!engine->exec(bad) && store.effective() == next && applied == 1);
     OptionsStore reopened(std::make_shared<dfs::Engine>(directory / "user"), fake_audio());
     assert(reopened.load().empty() && reopened.effective() == next);
@@ -1025,6 +1044,12 @@ int main() {
         assert(capped.effective().resolution == dfs::sys::resolution_value({3440, 1440}));
         assert(caps->exec("seta screen_size auto") && capped.effective().resolution == 0);
         assert(caps->exec("seta r_sync vrr") && capped.effective().sync == MOTECH_SYNC_VRR);
+        // The seats are lists of any length.
+        assert(caps->exec("seta devices \"0 1 2 3 4 5 6 7 8\""));
+        assert(caps->exec("seta plugged \"1 1 1 1 1 1 1 1 0\""));
+        assert(capped.effective().devices.size() == 9 && capped.effective().devices[8] == 8);
+        assert(!capped.effective().seat_plugged(8) && capped.effective().seat_plugged(7));
+        assert(caps->exec("seta devices 0") && capped.effective().devices.size() == 1);
         TsOptions fastest = capped.effective();
         fastest.frame_limit = 2000;
         assert(capped.request(fastest).empty());
@@ -1119,6 +1144,7 @@ int main() {
     every_page_fits();
     changes_apply_at_once();
     presses_are_heard();
+    every_seat_has_its_rows();
     long_values_show_in_the_help();
     sound_pages();
     picture_is_kept_or_restored();

@@ -3,9 +3,7 @@
 #include "sys/sys_public.h"
 #include "ui_steel_caps.h"
 #include <optional>
-
-/** How many ports the prompts track a pad for. */
-inline constexpr size_t kPromptPorts = 4;
+#include <vector>
 
 /** A plugged pad: its host instance and the prompt family it gets. */
 struct MenuPad {
@@ -35,7 +33,7 @@ class MenuDevices {
     }
 
   private:
-    std::array<std::optional<MenuPad>, kPromptPorts> ports_{};
+    std::vector<std::optional<MenuPad>> ports_ = std::vector<std::optional<MenuPad>>(1);
     bool use_pad_ = false;
 };
 

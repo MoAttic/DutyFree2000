@@ -141,6 +141,39 @@ void split_views_match_the_grid() {
     }
 }
 
+/** The parts of a split screen cover their rows edge to edge, for any number of views: no pixel
+ *  lies between two of them or in both, and their sizes differ by a pixel at most. */
+void split_views_leave_no_seam() {
+    for (const SizeCase &s : {SizeCase{640, 224}, SizeCase{640, 256}, kGsDisplays[0]}) {
+        for (const uint32_t views : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 16u, 33u}) {
+            const sys::Rect first = sys::split_view({s.w, s.h}, views, 0);
+            CHECK(first.x == 0 && first.y == 0);
+            sys::Rect last = first;
+            for (uint32_t view = 1; view < views; ++view) {
+                const sys::Rect now = sys::split_view({s.w, s.h}, views, view);
+                CHECK(std::abs(now.w - first.w) <= 1 && std::abs(now.h - first.h) <= 1);
+                if (now.x != 0) {
+                    CHECK(now.x == last.x + last.w && now.y == last.y && now.h == last.h);
+                } else {
+                    CHECK(last.x + last.w == s.w && now.y == last.y + last.h);
+                }
+                last = now;
+            }
+            CHECK(last.y + last.h == s.h);
+        }
+    }
+    // Three views leave the place of a fourth one empty.
+    const sys::Rect empty = sys::split_view({640, 224}, 3, 3);
+    CHECK(empty.x == 320 && empty.y == 112 && empty.w == 320 && empty.h == 112);
+    bool refused = false;
+    try {
+        (void)sys::split_view({640, 224}, 4, 4);
+    } catch (const std::invalid_argument &) {
+        refused = true;
+    }
+    CHECK(refused);
+}
+
 /** One flat full screen sprite of a display, which the bridge turns into the clear of a target. */
 renderer::GsDraw flat_sprite(int fbw, SizeCase s) {
     renderer::GsDraw draw{};
@@ -385,6 +418,7 @@ int main() {
     target_size_matrix();
     fit_output_matrix();
     split_views_match_the_grid();
+    split_views_leave_no_seam();
     bridge_display_matrix();
     scale_change_resizes();
     automatic_scale_follows_the_window();

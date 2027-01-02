@@ -6,9 +6,9 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 
 namespace {
-constexpr unsigned kPlayers = 4;
 constexpr unsigned kButtonCount = 16;
 constexpr unsigned kAxisCount = 4;
 constexpr uint8_t kAxisNeutral = 128;
@@ -22,8 +22,9 @@ struct Press {
 };
 
 std::vector<Press> g_script;
-std::array<PadInput, kPlayers> g_host;
-std::array<bool, kPlayers> g_connected = {true, false, false, false};
+/** The pad of every player that was ever selected, and whether it is plugged in. */
+std::vector<PadInput> g_host(1);
+std::vector<bool> g_connected(1, true);
 unsigned g_player = 0;
 void (*g_rumble)(unsigned, uint8_t, uint8_t) = nullptr;
 bool g_suppressed = false;
@@ -137,9 +138,8 @@ void pad_clear() {
     g_rumble = nullptr;
     g_script.clear();
     pad_host_clear();
-    for (unsigned player = 0; player < kPlayers; ++player) {
-        g_connected[player] = player == 0;
-    }
+    g_host.resize(1);
+    g_connected.assign(1, true);
     g_suppressed = false;
 }
 
@@ -178,8 +178,9 @@ void pad_host_clear() {
 }
 
 void pad_host_player(unsigned player, bool connected) {
-    if (player >= kPlayers) {
-        return;
+    if (player >= g_host.size()) {
+        g_host.resize(size_t{player} + 1);
+        g_connected.resize(g_host.size());
     }
     g_player = player;
     g_connected[player] = connected;
@@ -194,7 +195,7 @@ void pad_host_suppress(bool suppressed) {
 }
 
 PadInput pad_input(uint64_t frame, unsigned player) {
-    if (player >= kPlayers || g_suppressed) {
+    if (player >= g_host.size() || g_suppressed) {
         return {};
     }
     PadInput result = g_host[player];
@@ -220,7 +221,7 @@ uint16_t pad_held(uint64_t vsync) {
 }
 
 bool pad_connected(unsigned player) {
-    return player < kPlayers && g_connected[player];
+    return player < g_connected.size() && g_connected[player];
 }
 
 bool pad_suppressed() {

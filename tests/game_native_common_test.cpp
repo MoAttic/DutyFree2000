@@ -395,6 +395,73 @@ struct Common : NativeVectors {
         call(at.windowEnd);
     }
 
+    using Corners = std::array<uint32_t, 4>;
+    /** The corners of a player in a split screen, as the guest reads them from its record. */
+    Corners part(uint32_t players, uint32_t player) {
+        word(at.local_count, players);
+        word(a, player);
+        call(at.playerSetWindow, {a});
+        return {word_at(a + 4), word_at(a + 8), word_at(a + 12), word_at(a + 16)};
+    }
+    /** Draws the frame of a player as the main loop does and counts the sides that are drawn. */
+    unsigned frame_sides(uint32_t players, uint32_t player, uint32_t colour) {
+        static unsigned drawn;
+        game_set_body_runner([](uint8_t *, R5900Context *ctx, PS2Runtime *) {
+            ++drawn;
+            ctx->pc = getRegU32(ctx, 31);
+        });
+        const auto [left, top, right, bottom] = part(players, player);
+        word(at.currentplayer, a);
+        drawn = 0;
+        call(at.dlFillRectangle, {left - 2, top - 1, right + 1, top, colour});
+        call(at.dlFillRectangle, {left - 2, bottom, right + 1, bottom + 1, colour});
+        call(at.dlFillRectangle, {left - 2, top - 1, left + 1, bottom + 1, colour});
+        call(at.dlFillRectangle, {right - 1, top - 1, right + 2, bottom + 1, colour});
+        word(at.currentplayer, 0);
+        return drawn;
+    }
+    /** Only the sides of a frame along the edges of the screen are drawn. */
+    void frames() {
+        call(at.windowMake);
+        constexpr uint32_t black = 128;
+        assert(frame_sides(1, 0, black) == 4);
+        assert(frame_sides(2, 0, black) == 3 && frame_sides(2, 1, black) == 3);
+        for (uint32_t player = 0; player < 4; ++player) {
+            assert(frame_sides(4, player, black) == 2);
+            assert(frame_sides(4, player, black + 1) == 4);
+        }
+        assert(frame_sides(9, 4, black) == 0);
+        word(at.local_count, 2);
+    }
+    void split_screens() {
+        call(at.windowMake);
+        const uint32_t end = at.screenHeight - 1, middle = at.screenHeight / 2;
+        assert((part(1, 0) == Corners{0, 0, 639, end}));
+        assert((part(2, 0) == Corners{0, 0, 639, middle - 1}));
+        assert((part(2, 1) == Corners{0, middle, 639, end}));
+        for (const uint32_t players : {3u, 4u}) {
+            assert((part(players, 0) == Corners{0, 0, 319, middle - 1}));
+            assert((part(players, 1) == Corners{320, 0, 639, middle - 1}));
+            assert((part(players, 2) == Corners{0, middle, 319, end}));
+        }
+        assert((part(4, 3) == Corners{320, middle, 639, end}));
+        // The guest blackens the place of a missing fourth player from two pixels to the left of it
+        // and one above, which must not reach the other views.
+        assert((part(3, 3) == Corners{322, middle + 1, 639, end}));
+        // Each part starts where the one before it ended, and the last one ends at the bottom.
+        for (uint32_t players = 5; players <= 12; ++players) {
+            Corners before = part(players, 0);
+            for (uint32_t player = 1; player < players; ++player) {
+                const Corners now = part(players, player);
+                const bool beside = now[0] == before[2] + 1 && now[1] == before[1];
+                const bool below = !now[0] && before[2] == 639 && now[1] == before[3] + 1;
+                assert(beside || below);
+                before = now;
+            }
+            assert(before[3] == end);
+        }
+    }
+
     void draw_memory() {
         const uint32_t pool = 0x700000;
         // Two buffers of a level come from its arena. Mode zero uses the ones of the program.
@@ -456,6 +523,8 @@ struct Common : NativeVectors {
         ticks();
         timers();
         windows();
+        split_screens();
+        frames();
         draw_memory();
         links();
         profiles();

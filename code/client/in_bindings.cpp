@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 
 namespace binding {
 namespace {
@@ -415,19 +416,23 @@ void PlayerMap::present_sticks(const InputOptions &options) {
     }
 }
 
-bool Pads::bind(const InputOptions &options, const Assignment &devices) {
+bool Pads::bind(const InputOptions &options, Assignment devices) {
+    devices.resize(std::max(devices.size(), players_.size()));
     if (options_ == options && devices_ == devices) {
         return false;
     }
+    players_.resize(devices.size());
+    fresh_.resize(devices.size());
+    devices_.resize(devices.size());
     for (size_t i = 0; i < players_.size(); ++i) {
         if (devices_[i].sensor != devices[i].sensor) {
             players_[i].reset_gyro();
         }
     }
     options_ = options;
-    devices_ = devices;
+    devices_ = std::move(devices);
     for (size_t i = 0; i < players_.size(); ++i) {
-        players_[i].bind(options, devices[i].connected ? devices[i] : Devices{});
+        players_[i].bind(options, devices_[i].connected ? devices_[i] : Devices{});
     }
     return true;
 }
@@ -462,7 +467,7 @@ void Pads::begin_frame() {
 
 void Pads::present_later(const InputOptions &options, bool use_mouse) {
     asked_ = Asked{options, use_mouse};
-    fresh_.fill(true);
+    fresh_.assign(players_.size(), true);
     for (size_t i = 0; i < players_.size(); ++i) {
         pad_host_player(static_cast<unsigned>(i), devices_[i].connected);
     }

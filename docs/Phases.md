@@ -83,6 +83,10 @@ close in order. Stable first light needs all five and the frame time floors.
 - Viewport, built: the frame fit, the menu, the HUD safe area and all text run on MoTech modules at any output size.
   Past 4:3 the guest's 2D draws keep their shape in a centred box, or at the edges with HUD layout Corners.
   `gs_gpu_bridge_test`.
+- Split screen layout, built: the native `playerSetWindow` cuts the screen with the MoTech viewport grid for any number
+  of local players, and `dlFillRectangle` skips the black frame where two views meet, so no dark line is left.
+  `game_native_common_test`, `gpu_sizes_rates_test`.
+  - Open: the guest reads four pads and keeps four players in its prop view bits, its awards and its demos.
 - Display filters, built: `sys_display_filters` sends each show through the CRT filter and then the OLED care filter
   of MoTech. Each has its own row on the HUD page, and both start Off. `display_filters_test`.
 - Floors, built: `code/sys/sys_floors.h` holds startup and steady ceilings for worst frame, p99, hitches and

@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "g_dl_native.h"
 #include "g_memdb_native.h"
+#include "g_player_native.h"
+extern "C" {
+#include "g_system.h"
+}
 
 namespace {
 /** Record offsets, sizes and limits of em/dl.c. */
@@ -17,7 +21,43 @@ constexpr uint32_t kUnpackTwo = 0x6c028000, kGifLoopOnce = 0x8001, kGifOneRegist
                    kGifAd = 0xE, kNativeDrawRegister = 0x7e, kKick = 0x140007fc,
                    kFlush = 0x11000000;
 constexpr uint32_t kWordBits = 32;
+
+/** The colour of the frame that the main loop draws around the view of each player. */
+constexpr uint32_t kFrameBlack = 128;
+/** A filled rectangle with its corners inside it. */
+struct Fill {
+    int32_t left, top, right, bottom;
+    bool operator==(const Fill &) const = default;
+};
+
+/** Tells whether a rectangle is the side of the frame of a player that lies between two views. The
+ *  sides along the edges of the screen are not. */
+bool between_views(const Fill &side, const PlayerWindow &at, const GameWindow &screen) {
+    const int32_t left = at.left - kFrameReach, right = at.right + kFrameReach;
+    const int32_t top = at.top - 1, bottom = at.bottom + 1;
+    if (side == Fill{left, top, right - 1, at.top}) {
+        return at.top > screen.sy.lo;
+    }
+    if (side == Fill{left, at.bottom, right - 1, bottom}) {
+        return at.bottom < screen.sy.hi;
+    }
+    if (side == Fill{left, top, at.left + 1, bottom}) {
+        return at.left > screen.sx.lo;
+    }
+    return side == Fill{at.right - 1, top, right, bottom} && at.right < screen.sx.hi;
+}
 } // namespace
+
+/** Fills a rectangle. Two views of a split screen meet without the black line of their frames. */
+void DlUnit::dlFillRectangle() {
+    const uint32_t player = word(globals.currentplayer);
+    if (player && arg(kArg4) == kFrameBlack &&
+        between_views({sarg(0), sarg(1), sarg(2), sarg(kArg3)}, *memory<PlayerWindow>(player),
+                      *memory<GameWindow>(globals.window))) {
+        return;
+    }
+    runBody();
+}
 
 /** Stores the fixed colour of the display list. */
 void DlUnit::dlSetFixedRGBA() {

@@ -8,9 +8,10 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
-/** How many players keep a device assignment and a plug state. */
-inline constexpr size_t kInputPlayers = 4;
+/** The seats that new settings list. The lists take any number from one on. */
+inline constexpr size_t kNewSeats = 4;
 /** How many buttons the guest pad has, which are the first actions of each binding scheme. */
 inline constexpr size_t kGuestButtons = 16;
 /** The action after them, which the gyro modes with a button listen to. The guest never sees it. */
@@ -35,9 +36,22 @@ struct InputOptions {
     int gyro_mode{}, gyro_space{}, gyro_sensitivity{}, gyro_vertical_ratio{}, gyro_invert_x{},
         gyro_invert_y{};
     int walk_mode{}, weapon_wheel{}, number_keys{};
-    std::array<int, kInputPlayers> devices{-1, -1, -1, -1};
-    std::array<bool, kInputPlayers> plugged{true, true, true, true};
+    /** The device of each seat, minus one for none. Its length is the number of seats. */
+    std::vector<int> devices = std::vector<int>(kNewSeats, -1);
+    /** Whether the pad of each seat is plugged in. A seat past the end of the list is. */
+    std::vector<bool> plugged = std::vector<bool>(kNewSeats, true);
     std::array<std::array<std::array<int, 2>, kBindableActions>, 2> bindings{};
+    /** Tells whether the pad of a seat is plugged in. */
+    bool seat_plugged(size_t seat) const {
+        return seat >= plugged.size() || plugged[seat];
+    }
+    /** Plugs the pad of a seat in or out. */
+    void plug(size_t seat, bool in) {
+        if (seat >= plugged.size()) {
+            plugged.resize(seat + 1, true);
+        }
+        plugged[seat] = in;
+    }
     bool operator==(const InputOptions &) const = default;
 };
 
@@ -128,7 +142,7 @@ struct Devices {
     bool operator==(const Devices &) const = default;
 };
 /** The devices of every player. */
-using Assignment = std::array<Devices, kInputPlayers>;
+using Assignment = std::vector<Devices>;
 
 /** The guest pad of one player as a MoTech input map. */
 class PlayerMap {
@@ -206,8 +220,9 @@ class PlayerMap {
 class Pads {
   public:
     /** Rebinds the maps when the options or the devices changed. True when it did, and then every
-     *  input that is held has to be sent again. */
-    bool bind(const InputOptions &options, const Assignment &devices);
+     *  input that is held has to be sent again. Every seat that ever came keeps its map, and one
+     *  that the devices no longer name holds nothing. */
+    bool bind(const InputOptions &options, Assignment devices);
     /** Forgets what is held, so the next bind starts over. */
     void release();
     /** Feeds one event of the engine to every player. */
@@ -239,12 +254,12 @@ class Pads {
         InputOptions options;
         bool use_mouse;
     };
-    std::array<PlayerMap, kInputPlayers> players_;
+    std::vector<PlayerMap> players_ = std::vector<PlayerMap>(kNewSeats);
     std::optional<InputOptions> options_;
     std::optional<Asked> asked_;
-    std::array<bool, kInputPlayers> fresh_{};
+    std::vector<bool> fresh_ = std::vector<bool>(kNewSeats);
     MoTechTickRate rate_{}; /**< The rate of the last commit, none before it. */
-    Assignment devices_{};
+    Assignment devices_ = Assignment(kNewSeats);
 };
 /** The one set of guest pads of the process. */
 Pads &pads();

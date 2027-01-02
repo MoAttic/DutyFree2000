@@ -82,7 +82,6 @@ chrpresets	lv/lvsetup.c	0x00333D98	0x00328B70	0x00334118
 mmfileMaxSize	mapmaker/mmfile.c	0x002538F0	0x00250E00	0x00253C20
 vafmtText	util/misc.c	0x01FEAFE0	0x01FE37A0	0x01FE7A60
 dlSetClip	em/dl.c	0x002B8050	0x002B46E0	0x002B83B8
-dlFillRectangle	em/dl.c	0x002B8420	0x002B4AB0	0x002B8788
 windowsave	window/window.c	0x01FB31C0	0x01FAB8C0	0x01FAFC40
 debugmenujoymode	menu/debugmenu.c	0x003AE504	0x003A256C	0x003C8754
 propText	menu/debugmenu.c	0x01FB3220	0x01FAB920	0x01FAFCA0

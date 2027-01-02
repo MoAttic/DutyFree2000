@@ -94,6 +94,9 @@ static void device_checks() {
     devices.keyboard_mouse();
     devices.assign(0, MenuPad{3, MOTECH_PROMPT_PLAYSTATION});
     assert(devices.menu_family() == MOTECH_PROMPT_PLAYSTATION);
+    devices.assign(8, MenuPad{9, MOTECH_PROMPT_XBOX});
+    assert(devices.port_family(8) == MOTECH_PROMPT_XBOX &&
+           devices.port_family(9) == MOTECH_PROMPT_KEYBOARD);
     devices.assign(0, std::nullopt);
     assert(devices.menu_family() == MOTECH_PROMPT_KEYBOARD);
 }

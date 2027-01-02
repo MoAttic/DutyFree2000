@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace dfs::ui {
 using enum sys::EventType;
@@ -32,8 +33,8 @@ bool g_menu_focused = true;
 /** Whether the mouse was used last, which is when a menu of the game shows its cursor. */
 bool g_mouse_awake = false;
 /** The gamepads whose motion sensors run, zero for a player without one. */
-using Sensing = std::array<uint32_t, kInputPlayers>;
-Sensing g_sensing{};
+using Sensing = std::vector<uint32_t>;
+Sensing g_sensing;
 
 /** What an event means to the menu: the navigation it asks for and the binding code it carries. */
 struct Translated {
@@ -43,8 +44,8 @@ struct Translated {
 
 /** The device lists a menu step may change, kept to see whether the prompts need a new look. */
 struct DeviceSnapshot {
-    std::array<int, kInputPlayers> devices;
-    std::array<bool, kInputPlayers> plugged;
+    std::vector<int> devices;
+    std::vector<bool> plugged;
     int automatic;
 
     /** Captures the lists from the options. */
@@ -63,8 +64,11 @@ const TsOptions &default_options() {
     return options;
 }
 
-/** The one-based pad index a player uses, or zero for the keyboard. */
+/** The one-based pad index a player uses, or zero for the keyboard and for no seat. */
 int player_controller(const TsOptions &options, unsigned player) {
+    if (player >= options.devices.size()) {
+        return 0;
+    }
     const int index =
         options.automatic != 0 ? static_cast<int>(player) + 1 : options.devices[player];
     return index > 0 && index <= sys::pad_count() ? index : 0;
@@ -73,7 +77,7 @@ int player_controller(const TsOptions &options, unsigned player) {
 /** Tells the prompt icons which pad each port holds. */
 void sync_prompt_devices(const TsOptions &options) {
     for (unsigned port = 0; port < options.devices.size(); ++port) {
-        const int index = options.plugged[port] ? player_controller(options, port) : 0;
+        const int index = options.seat_plugged(port) ? player_controller(options, port) : 0;
         if (index == 0) {
             g_prompt_devices.assign(port, std::nullopt);
             continue;
@@ -445,12 +449,12 @@ const std::vector<PadSnapshot> &read_gamepads() {
 
 /** The devices the options give each player. */
 binding::Assignment assignment(const TsOptions &options) {
-    binding::Assignment out{};
+    binding::Assignment out(options.devices.size());
     for (unsigned player = 0; player < out.size(); ++player) {
         const int gamepad = player_controller(options, player) - 1;
         const bool keyboard = options.automatic != 0 ? player == 0 : options.devices[player] == 0;
         const bool driven = keyboard || gamepad >= 0;
-        out[player] = {options.plugged[player] && driven, keyboard, gamepad,
+        out[player] = {options.seat_plugged(player) && driven, keyboard, gamepad,
                        sys::pad_id(gamepad + 1)};
     }
     return out;
@@ -474,7 +478,7 @@ void run_sensors(const Sensing &wanted) {
 
 /** The gamepads that the options let turn a view by motion. */
 Sensing sensing_pads(const TsOptions &options, const binding::Assignment &devices) {
-    Sensing out{};
+    Sensing out(devices.size());
     for (size_t player = 0; player < out.size(); ++player) {
         if (options.gyro_mode != MOTECH_GYRO_OFF && devices[player].connected) {
             out[player] = devices[player].sensor;
