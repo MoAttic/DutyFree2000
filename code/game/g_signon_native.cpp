@@ -56,7 +56,7 @@ struct ProfileSource {
 /** The card of a profile that no save holds yet. */
 constexpr int32_t kUnsaved = -1;
 constexpr uint32_t kSourceWords = kProfiles * 2;
-static_assert(size_t{kSourceWords} * kWordBytes == kProfiles * sizeof(ProfileSource));
+static_assert(static_cast<size_t>(kSourceWords) * kWordBytes == kProfiles * sizeof(ProfileSource));
 
 /** The flag of a match that plays a demo, which has statistics of its own. */
 constexpr uint32_t kDemoFlag = 0x2000;
