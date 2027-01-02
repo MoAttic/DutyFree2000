@@ -44,36 +44,48 @@ class Worst {
     float at_ = 0;
 };
 
-/** The functions of the C library come out close to the exact values, for an angle of any size. */
+/** The bits of an angle, of its sine and of its cosine, from a line by line copy of the C library
+ * on the multiplier of the EE. That multiplier loses a last bit here and there, and the steps that
+ * take whole turns from a large angle rest on exact products. So the console is off by up to a
+ * third for some of these, and the game has to be off by the same. */
+constexpr uint32_t kLargeAngles[][3] = {
+    {0x40200000, 0x3f193575, 0xbf4d17c3}, {0x40490fdb, 0xb4aeef4c, 0xbf800000},
+    {0x4096cbe4, 0xbf800000, 0x35033379}, {0x40c90fdb, 0x352eef4c, 0x3f800000},
+    {0x4114cccd, 0x3dfee15e, 0xbf7e027e}, {0x41fb3333, 0xbc8273c1, 0x3f7ff7b1},
+    {0x42493333, 0x3d0d5e47, 0x3f7fd8f5}, {0x429b6666, 0x3f3e98b3, 0xbf2ae808},
+    {0x4300efd2, 0xbe064875, 0xbf7dca0f}, {0x43490fdb, 0x36bbbd2e, 0x3f800000},
+    {0x434a0000, 0x3f4e7171, 0x3f176269}, {0x43800000, 0xbf7fcc1a, 0xbd22fba3},
+    {0x44426ccd, 0xbf7ce5e7, 0x3e1eece4}, {0x46426ccd, 0x3e81733a, 0xbf77aebf},
+    {0x47800000, 0x3f312b34, 0xbf38ca2a}, {0x49c35000, 0xbebbe3ea, 0x3f6e23a7},
+    {0x4e034702, 0xbf7f88c4, 0xbd76f876}, {0x4e0aee2a, 0xbe254d51, 0x3f7ca477},
+    {0x50df8476, 0xbf7e46cc, 0xbded3e34}, {0x71fc6f7c, 0x3c229feb, 0xbf7ffcc6},
+};
+
+/** A small angle and an arc come out close to the exact value, a large one as on the console. */
 void library_functions() {
-    Worst small{"a small angle", 1e-6}, medium{"a medium angle", 1e-6},
-        large{"a large angle", 1e-6}, special{"an angle near a quarter turn", 1e-6},
-        arcs{"an arc", 1e-6};
-    const auto angle = [](Worst &worst, float x) {
-        worst.see(x, ee_sin(x), std::sin(static_cast<double>(x)));
-        worst.see(x, ee_cos(x), std::cos(static_cast<double>(x)));
-    };
+    Worst small{"a small angle", 1e-6}, arcs{"an arc", 1e-6};
     for (int i = -500; i <= 500; ++i) {
         const auto step = static_cast<float>(i);
-        angle(small, step * 0.0047f);
-        angle(medium, step * 0.3931f);
-        angle(large, step * 777.7f);
-        angle(large, step * 1234567.8f);
-        const float part = step / 500;
+        const float x = step * 0.0047f, part = step / 500;
+        small.see(x, ee_sin(x), std::sin(static_cast<double>(x)));
+        small.see(x, ee_cos(x), std::cos(static_cast<double>(x)));
         arcs.see(part, ee_asin(part), std::asin(static_cast<double>(part)));
         arcs.see(part, ee_acos(part), std::acos(static_cast<double>(part)));
         assert(ee_floor(step * 0.37f).host() == std::floor(step * 0.37f));
     }
-    // Close to a whole count of quarter turns nearly every bit cancels.
-    for (const float x : {1.5707963f, 3.1415927f, 201.06193f, 1.6e6f, 3.0e10f, 2.5e30f}) {
-        angle(special, x);
-        assert(ee_sin(-x).host() == -ee_sin(x).host() && ee_cos(-x).host() == ee_cos(x).host());
+    const bool close_arcs = arcs.fine();
+    assert(small.fine() && close_arcs);
+    bool same = true;
+    for (const auto &[angle, sine, cosine] : kLargeAngles) {
+        const EeFloat x = EeFloat::raw(angle);
+        if (ee_sin(x).bits != sine || ee_cos(x).bits != cosine) {
+            std::fprintf(stderr, "angle %08x: sine %08x for %08x, cosine %08x for %08x\n", angle,
+                         ee_sin(x).bits, sine, ee_cos(x).bits, cosine);
+            same = false;
+        }
+        assert(ee_sin(-x).bits == (-ee_sin(x)).bits && ee_cos(-x).bits == ee_cos(x).bits);
     }
-    bool fine = true;
-    for (const Worst *worst : {&small, &medium, &large, &special, &arcs}) {
-        fine = worst->fine() && fine;
-    }
-    assert(fine);
+    assert(same);
     assert(ee_sin(0.0f).host() == 0 && ee_cos(0.0f).host() == 1);
     assert(ee_asin(1.5f).host() == 0 && ee_acos(-2.0f).host() == 0);
     assert(ee_sqrt(2.0f).host() == std::sqrt(2.0f));
