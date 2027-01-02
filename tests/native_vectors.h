@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "dfs_check.h"
-#include "g_promote.h"
+#include "g_public.h"
 #include "native_table.h"
 #include "ps2_runtime.h"
 #include <bit>
