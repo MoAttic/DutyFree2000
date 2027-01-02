@@ -67,9 +67,9 @@ void walk_view(StateIo &io) {
 }
 
 /** Every table, in the order of the layout version. */
-constexpr std::array<StatePart, 13> kTables = {
-    walk_kernel,    walk_ee, walk_vif, walk_vu1,    walk_gs,   walk_sound, walk_mixer,
-    walk_iop_sound, walk_cd, walk_pad, walk_random, walk_view, walk_bodies};
+constexpr std::array<StatePart, 12> kTables = {walk_kernel, walk_ee,     walk_vif,   walk_vu1,
+                                               walk_gs,     walk_sound,  walk_mixer, walk_cd,
+                                               walk_pad,    walk_random, walk_view,  walk_bodies};
 /** The tables a digest adds to the memories. */
 constexpr std::array<StatePart, 7> kCoreParts = {walk_kernel, walk_vif,    walk_vu1,   walk_cd,
                                                  walk_pad,    walk_random, walk_bodies};

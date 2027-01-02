@@ -431,11 +431,9 @@ static void hold_a_tone() {
     std::copy_n(block, 16, block + 16);
     block[17] = 3;
     sound_spu_write(0, block, sizeof block);
-    constexpr SoundCommand queue[] = {{1, 0x0980, 0x3fff}, {1, 0x0a80, 0x3fff}, {1, 0x0000, 0x3fff},
-                                      {1, 0x0100, 0x3fff}, {1, 0x0200, 0x1000}, {1, 0x0300, 0x80ff},
-                                      {1, 0x0400, 0xdfe0}, {2, 0x1500, 1}};
-    for (const auto &entry : queue)
-        sound_command(entry.type, entry.reg, entry.value);
+    sound_set_master(0, {0x3fff, 0x3fff});
+    sound_voice_tone(0, 0) = {0x3fff, 0x3fff, 0x1000, 0x80ff, 0xdfe0, 0};
+    sound_key_on(0, 1);
 }
 
 // The MoTech mixer reads its volumes from the cvars at every mix.
@@ -525,19 +523,17 @@ static int test_main() {
     uint8_t block[16]{4, 1};
     std::fill_n(block + 2, 14, 0x22);
     sound_spu_write(0, block, sizeof block);
-    constexpr SoundCommand queue[] = {{1, 0x0980, 0x3fff}, {1, 0x0a80, 0x3fff}, {1, 0x0000, 0x3fff},
-                                      {1, 0x0200, 0x1000}, {1, 0x0300, 0x80ff}, {1, 0x0400, 0xdfe0},
-                                      {2, 0x1500, 1},      {2, 0x1600, 1},      {2, 0x1500, 1}};
-    sound_batch(std::size(queue), [&](uint32_t index, SoundCommand &entry) {
-        entry = queue[index];
-        return true;
-    });
+    sound_set_master(0, {0x3fff, 0x3fff});
+    sound_voice_tone(0, 0) = {0x3fff, 0, 0x1000, 0x80ff, 0xdfe0, 0};
+    sound_key_on(0, 1);
+    sound_key_off(0, 1);
+    sound_key_on(0, 1);
     assert(sound_voice(0, 0).key_on_seq == 2 && sound_voice(0, 0).key_off_seq == 1);
-    assert(sound_voice_keys(0) == 1);
+    assert(sound_voice(0, 0).active);
     int16_t stereo[64]{};
     audio_render_frames(stereo, 32);
     assert(stereo[2] > 200 && stereo[3] == 0);
-    assert(!sound_voice_keys(0) && sound_voice_endx(0) == 1);
+    assert(!sound_voice(0, 0).active);
     audio_reset();
     audio_set_tick_ns(20000000);
     audio_tick();

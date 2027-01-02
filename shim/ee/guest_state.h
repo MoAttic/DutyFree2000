@@ -9,8 +9,8 @@
 
 /** The sizes of the two parts below, in units of 1048576 bytes. */
 inline constexpr size_t kGuestTableMebibytes = 8, kGuestMemoryMebibytes = 38;
-/** The bytes in front of the memories, for the registers, the kernel tables, the sound voices and
- *  the blocks the sound library keeps. What they do not use is zero. */
+/** The bytes in front of the memories, for the registers, the kernel tables and the sound
+ *  voices. What they do not use is zero. */
 inline constexpr size_t kGuestTableBytes = kGuestTableMebibytes << dfs::guest::kMebibyteShift;
 /** The bytes of main memory, GS memory and sound memory, which stand behind the tables in this
  *  order. */

@@ -13,7 +13,7 @@ add_library(dfs_shim STATIC
   shim/boot/game_level.cpp shim/boot/game_demo.cpp shim/boot/game_menu_art.cpp
   shim/boot/game_open_packs.cpp
   shim/iop/cd.cpp shim/iop/mc.cpp
-  shim/iop/ps2_mc_fs.cpp shim/iop/sound.cpp
+  shim/iop/ps2_mc_fs.cpp
   shim/vu/vif.cpp shim/ee/guest_libc.cpp ${DFS_VU1_SOURCES})
 target_include_directories(dfs_shim PUBLIC shim)
 # The GS queue test builds the queue source alone, and the queue names the sys GPU types.

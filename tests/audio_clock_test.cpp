@@ -81,8 +81,8 @@ void cadence_follows_arbitrary_rates() {
 /** The registers of a voice as the envelope and the key events read them. */
 struct Regs {
     uint16_t adsr1 = 0, adsr2 = 0;
-    uint32_t ssa = 0, lsa = 0;
-    bool lsa_set = false, released = false;
+    uint32_t ssa = 0;
+    bool released = false;
     uint64_t key_on_seq = 1, key_off_seq = 0;
 };
 

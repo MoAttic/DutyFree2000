@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Unit tests for SPU2 ADPCM decoding, voice playback, STREAM .MSC playback, stereo mixing, and
+// Unit tests for ADPCM decoding, voice playback, .MSC music playback, stereo mixing, and
 // headless silence.
 #include <algorithm>
 #include <array>
@@ -16,7 +16,6 @@
 #include "dfs_check.h"
 #include "fakes/fake_disk.h"
 #include "iop/audio_disc.h"
-#include "iop/sound.h"
 
 uint8_t *g_ram;
 struct Missing : std::runtime_error {
@@ -26,24 +25,6 @@ struct Missing : std::runtime_error {
     throw Missing(what);
 }
 void k_call_guest(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {}
-
-static void wr32(uint32_t a, uint32_t v) {
-    std::memcpy(g_ram + a, &v, 4);
-}
-static bool sd_call(uint32_t fn, uint32_t a0 = 0, uint32_t a1 = 0, uint32_t a2 = 0, uint32_t a3 = 0,
-                    uint32_t a4 = 0) {
-    wr32(0x1000, 0x1000);
-    wr32(0x1004, a0);
-    wr32(0x1008, a1);
-    wr32(0x100c, a2);
-    wr32(0x1010, a3);
-    wr32(0x1014, a4);
-    return sound_serve({0x80000701, fn, 0x1000, 64, 0x1000, 16, 0, 0});
-}
-static bool stream_call(uint32_t fn, uint32_t send = 0x1000, uint32_t ssize = 16,
-                        uint32_t recv = 0x1000, uint32_t rsize = 64) {
-    return sound_serve({0x534a4521, fn, send, ssize, recv, rsize, 0, 0});
-}
 
 static void make_adpcm_block(uint8_t blk[16], uint8_t filter, uint8_t shift, uint8_t flags,
                              int8_t nibble) {
@@ -133,67 +114,47 @@ static void test_adpcm_decoder() {
 }
 
 static void test_spu2_voices() {
-    sound_reset_state();
+    sound_reset();
     audio_reset();
-    CHECK(sd_call(0x8000, 0));
-    CHECK(sd_call(0x8010, 0x0980, 0x3fff)); // core 0 MVOLL
-    CHECK(sd_call(0x8010, 0x0a80, 0x3fff)); // core 0 MVOLR
+    sound_set_master(0, {0x3fff, 0x3fff});
 
-    // Upload 2 ADPCM blocks to IOP 0x200000 -> SPU2 RAM 0x5010:
-    // Block 0: loop start (flag 4), positive sample. Block 1: one-shot end (flag 1).
+    // Two ADPCM blocks at 0x5010 of sound memory. Block 0: loop start (flag 4), positive sample.
+    // Block 1: one-shot end (flag 1).
     uint8_t samples[32]{};
     make_adpcm_block(samples, 0, 4, 4, 2);      // +512
     make_adpcm_block(samples + 16, 0, 4, 1, 2); // +512, end
-    sound_iop_write(0x00200000, samples, sizeof samples);
-    CHECK(sd_call(0x80d0, 1, 0, 0x00200000, 0x5010, sizeof samples));
+    sound_spu_write(0x5010, samples, sizeof samples);
     CHECK(std::memcmp(sound_spu_ram() + 0x5010, samples, sizeof samples) == 0);
 
-    // Voice 0 on core 0: left-only pan, pitch 0x1000 (48 kHz), attack=0, release=0.
-    uint8_t batch[56]{};
-    auto put = [&](unsigned i, uint16_t cmd, uint16_t reg, uint32_t val) {
-        std::memcpy(batch + i * 8, &cmd, 2);
-        std::memcpy(batch + i * 8 + 2, &reg, 2);
-        std::memcpy(batch + i * 8 + 4, &val, 4);
-    };
-    put(0, 1, 0x0000, 0x3fff); // VOLL
-    put(1, 1, 0x0100, 0x0000); // VOLR
-    put(2, 1, 0x0200, 0x1000); // PITCH
-    put(3, 1, 0x0300, 0x80ff); // ADSR1 (instant attack, full sustain level)
-    put(4, 1, 0x0400, 0xdfe0); // ADSR2 (held, instant release)
-    put(5, 3, 0x2040, 0x5010); // SSA
-    put(6, 2, 0x1500, 0x0001); // KON voice 0
-    sound_iop_write(0x00240000, batch, sizeof batch);
-    CHECK(sd_call(0x80b0, 0x00240000, 0, 7));
+    // Voice 0 on core 0: left-only pan, pitch 0x1000 (48 kHz), instant attack, full sustain level
+    // and an instant release.
+    SoundVoiceTone &tone = sound_voice_tone(0, 0);
+    tone = {0x3fff, 0, 0x1000, 0x80ff, 0xdfe0, 0x5010};
+    sound_key_on(0, 1);
 
     std::vector<int16_t> pcm(128 * 2, 0);
     audio_render_frames(pcm.data(), 64);
     CHECK(pcm[2] > 200 && pcm[3] == 0); // stereo panning: L non-zero, R zero
-    CHECK(sound_voice_keys(0) == 0);    // 56 samples < 64 frames => one-shot ended and set ENDX
-    CHECK((sound_voice_endx(0) & 1u) == 1u);
+    CHECK(!sound_voice(0, 0).active);   // 56 samples < 64 frames, so the one-shot ended
 
     // Pitch test & loop repeat test: block 0 (flag 4), block 1 (flag 3 = end+repeat).
     samples[17] = 3; // flag 1|2 on block 1
-    sound_iop_write(0x00200000, samples, sizeof samples);
-    CHECK(sd_call(0x80d0, 1, 0, 0x00200000, 0x5010, sizeof samples));
-    put(0, 1, 0x0000, 0x0000); // VOLL = 0
-    put(1, 1, 0x0100, 0x3fff); // VOLR = max
-    put(2, 1, 0x0200, 0x2000); // 2x pitch (96 kHz)
-    sound_iop_write(0x00240000, batch, sizeof batch);
-    CHECK(sd_call(0x80b0, 0x00240000, 0, 7));
+    sound_spu_write(0x5010, samples, sizeof samples);
+    tone = {0, 0x3fff, 0x2000, 0x80ff, 0xdfe0, 0x5010}; // right only, 2x pitch (96 kHz)
+    sound_key_on(0, 1);
     audio_render_frames(pcm.data(), 128);
     CHECK(pcm[10] == 0 && pcm[11] > 200); // R non-zero, L zero
-    CHECK(sound_voice_keys(0) == 1u);     // still looping past 128 frames (256 source samples > 56)
-    CHECK((sound_voice_endx(0) & 1u) == 0u);
+    CHECK(sound_voice(0, 0).active);      // still looping past 128 frames (256 source samples > 56)
 
-    // Key-off fades smoothly to silence and clears active key bit.
-    CHECK(sd_call(0x8030, 0x1600, 1u));
-    CHECK(sound_voice_keys(0) == 0u);
+    // Key-off fades smoothly to silence and ends the voice.
+    sound_key_off(0, 1);
+    CHECK(!sound_voice(0, 0).active);
     audio_render_frames(pcm.data(), 128);
     CHECK(pcm[127 * 2] == 0 && pcm[127 * 2 + 1] == 0);
 }
 
 static void test_stream_msc_and_saturation() {
-    sound_reset_state();
+    sound_reset();
     audio_reset();
 
     // Build a 0x10000-byte stereo .MSC pair: L (+512) in first 0x8000, R (-512) in second 0x8000.
@@ -206,13 +167,9 @@ static void test_stream_msc_and_saturation() {
     CHECK(cd_open(iso.c_str()));
     audio_init(cd_audio_source());
 
-    const char track[] = "cdrom0:\\MUSIC\\1027.MSC;1";
-    std::memcpy(g_ram + 0x4000, track, sizeof track);
-    CHECK(stream_call(0x8020, 0x4000, 64, 0x1000, 64));
-    wr32(0x1000, (0x3fffu << 16) | 0x3fffu);
-    CHECK(stream_call(0xb0));
-    wr32(0x1000, 0);
-    CHECK(stream_call(0x8050));
+    sound_track("cdrom0:\\MUSIC\\1027.MSC;1");
+    CHECK(!sound_volume((0x3fffu << 16) | 0x3fffu)); // the level it starts at
+    sound_play(true);
 
     // The music fades in and out over 5 ms, 240 frames, so the last frame of a render tells.
     std::vector<int16_t> pcm(256 * 2, 0);
@@ -220,42 +177,34 @@ static void test_stream_msc_and_saturation() {
     CHECK(pcm[255 * 2] > 400 && pcm[255 * 2 + 1] < -400);
 
     // Pause -> silence.
-    wr32(0x1000, 0);
-    CHECK(stream_call(0x8070));
+    sound_play(false);
     audio_render_frames(pcm.data(), 256);
     CHECK(pcm[255 * 2] == 0 && pcm[255 * 2 + 1] == 0);
 
     // Resume -> non-zero audio continues.
-    wr32(0x1000, 0);
-    CHECK(stream_call(0x8060));
+    sound_play(true);
     audio_render_frames(pcm.data(), 256);
     CHECK(pcm[255 * 2] > 400 && pcm[255 * 2 + 1] < -400);
 
     // Limiter test: three loud SPU2 voices on top of STREAM exceed full scale after the headroom.
-    CHECK(sd_call(0x8010, 0x0980, 0x3fff));
-    CHECK(sd_call(0x8010, 0x0a80, 0x3fff));
+    sound_set_master(0, {0x3fff, 0x3fff});
     uint8_t loud[32]{};
     make_adpcm_block(loud, 0, 0, 4, 7);      // 7 * 4096 = +28672
     make_adpcm_block(loud + 16, 0, 0, 3, 7); // loop
-    sound_iop_write(0x00200000, loud, sizeof loud);
-    CHECK(sd_call(0x80d0, 1, 0, 0x00200000, 0x5010, sizeof loud));
+    sound_spu_write(0x5010, loud, sizeof loud);
     for (unsigned v = 0; v < 3u; ++v) {
-        CHECK(sd_call(0x8010, 0x0000 | (v << 1), 0x3fff));
-        CHECK(sd_call(0x8010, 0x0100 | (v << 1), 0x3fff));
-        CHECK(sd_call(0x8010, 0x0200 | (v << 1), 0x1000));
-        CHECK(sd_call(0x8010, 0x0300 | (v << 1), 0x80ff));
-        CHECK(sd_call(0x8050, 0x2040 | (v << 1), 0x5010));
+        sound_voice_tone(0, v) = {0x3fff, 0x3fff, 0x1000, 0x80ff, 0, 0x5010};
     }
-    CHECK(sd_call(0x8030, 0x1500, 0x7));
+    sound_key_on(0, 0x7);
     audio_render_frames(pcm.data(), 64);
     CHECK(pcm[10 * 2] == 31655); // turned down to the ceiling without wraparound
     CHECK(audio_stats().limiter_touches > 0);
     CHECK(audio_stats().mix_clipped[0] == 0 && audio_stats().mix_clipped[1] == 0);
 
     // Stop/close stream -> stream stops playing.
-    wr32(0x1000, 0);
-    CHECK(stream_call(0x80f0));
-    CHECK(sd_call(0x8030, 0x1600, 0x7));
+    sound_track("");
+    CHECK(!sound_stream_playing() && sound_stream_track()[0] == 0);
+    sound_key_off(0, 0x7);
     audio_render_frames(pcm.data(), 256);
     CHECK(pcm[255 * 2] == 0 && pcm[255 * 2 + 1] == 0);
 }
@@ -264,17 +213,15 @@ static void test_stream_msc_and_saturation() {
 static void test_odd_tick_rate(uint64_t hz) {
     constexpr uint64_t seconds = 3;
     {
-        sound_reset_state();
+        sound_reset();
         audio_reset();
         uint8_t blocks[32]{};
         make_adpcm_block(blocks, 0, 4, 4, 2);      // +512, loop start
         make_adpcm_block(blocks + 16, 0, 4, 3, 2); // +512, repeat
         sound_spu_write(0, blocks, sizeof blocks);
-        constexpr SoundCommand queue[] = {
-            {1, 0x0980, 0x3fff}, {1, 0x0a80, 0x3fff}, {1, 0x0000, 0x3fff}, {1, 0x0100, 0x3fff},
-            {1, 0x0200, 0x1000}, {1, 0x0300, 0x80ff}, {1, 0x0400, 0xdfe0}, {2, 0x1500, 1}};
-        for (const auto &entry : queue)
-            sound_command(entry.type, entry.reg, entry.value);
+        sound_set_master(0, {0x3fff, 0x3fff});
+        sound_voice_tone(0, 0) = {0x3fff, 0x3fff, 0x1000, 0x80ff, 0xdfe0, 0};
+        sound_key_on(0, 1);
         const uint64_t period = 1000000000ull / hz;
         audio_set_tick_ns(period);
         for (uint64_t tick = 0; tick < hz * seconds; ++tick)
@@ -288,7 +235,7 @@ static void test_odd_tick_rate(uint64_t hz) {
 }
 
 static void test_headless_silence() {
-    sound_reset_state();
+    sound_reset();
     audio_reset();
     CHECK(!audio_host_open());
     CHECK(!audio_host_is_open());

@@ -264,10 +264,8 @@ constexpr AudioDisc kDisc{[](const char *path, uint32_t *size, uint32_t *sector)
                               return count;
                           }};
 
-/** The registers of a voice and of the two volumes of its core. */
-constexpr uint16_t kVolumeLeft = 0x0000, kVolumeRight = 0x0100, kPitch = 0x0200, kAttack = 0x0300,
-                   kRelease = 0x0400, kMasterLeft = 0x0980, kMasterRight = 0x0a80, kKeyOn = 0x1500;
-constexpr uint32_t kFull = 0x3fff;
+/** The full level of a voice, of a core and of the music. */
+constexpr uint16_t kFull = 0x3fff;
 
 /** Writes a sample that loops into the memory of the sound chip. */
 void upload_sample(uint8_t level) {
@@ -281,16 +279,10 @@ void upload_sample(uint8_t level) {
 }
 
 /** Starts a note on a voice of the first core. */
-void start_note(uint16_t voice, uint32_t pitch) {
-    const auto at = [voice](uint16_t reg) { return static_cast<uint16_t>(reg | voice << 1); };
-    sound_command(1, kMasterLeft, kFull);
-    sound_command(1, kMasterRight, kFull);
-    sound_command(1, at(kVolumeLeft), kFull / 4);
-    sound_command(1, at(kVolumeRight), kFull / 5);
-    sound_command(1, at(kPitch), pitch);
-    sound_command(1, at(kAttack), 0x80ff);
-    sound_command(1, at(kRelease), 0xdfe0);
-    sound_command(2, kKeyOn, 1u << voice);
+void start_note(unsigned voice, uint16_t pitch) {
+    sound_set_master(0, {kFull, kFull});
+    sound_voice_tone(0, voice) = {kFull / 4, kFull / 5, pitch, 0x80ff, 0xdfe0, 0};
+    sound_key_on(0, 1u << voice);
 }
 
 /** How far apart the people lie in guest memory from the first, past the globals and the level. */
@@ -416,11 +408,11 @@ void ThreadRig::make_sound(uint64_t at) {
     }
     if (at % kNoteFields == 0) {
         const auto note = static_cast<uint32_t>(at / kNoteFields);
-        start_note(static_cast<uint16_t>(note % 8), 0x800 + 0x100 * (note % 12));
+        start_note(note % 8, static_cast<uint16_t>(0x800 + 0x100 * (note % 12)));
     }
     if (at % kSongFields == 0) {
         sound_track(kSongs.at(at / kSongFields % kSongs.size()));
-        (void)sound_volume(kFull | kFull << 16);
+        (void)sound_volume(uint32_t{kFull} << 16 | kFull);
         sound_play(true);
     }
 }

@@ -108,8 +108,7 @@ template <class Regs> void key_on_cursor(VoiceCursor &at, const Regs &regs) {
     at = VoiceCursor{};
     at.seen_on_seq = regs.key_on_seq;
     at.seen_off_seq = regs.key_off_seq;
-    at.start = at.cur_addr = regs.ssa & kSpuAddrMask;
-    at.lsa = regs.lsa_set ? (regs.lsa & kSpuAddrMask) : at.cur_addr;
+    at.start = at.cur_addr = at.lsa = regs.ssa & kSpuAddrMask;
     at.playing = true;
 }
 

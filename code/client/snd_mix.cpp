@@ -33,7 +33,6 @@ using dfs::client::kBusEngine;
 using dfs::client::kBusMusic;
 using dfs::client::kBusSpu;
 using dfs::client::kChannels;
-using dfs::client::kVolumeUnit;
 using dfs::client::Rebase;
 using dfs::client::Report;
 using dfs::client::s15_gain;
@@ -576,12 +575,10 @@ float switched_gain(const MoTechCvar *on, const MoTechCvar *volume) {
     return on != nullptr && on->value == 0.0f ? 0.0f : cvar_gain(volume);
 }
 
-/** Reads the cores' master volume registers as gains. */
+/** The volume of a core as gains. */
 StereoLevel read_master_gain(unsigned core) {
-    int16_t left = 0;
-    int16_t right = 0;
-    sound_core_master_volume(core, left, right);
-    return {static_cast<float>(left) / kVolumeUnit, static_cast<float>(right) / kVolumeUnit};
+    const SoundMaster master = sound_master(core);
+    return {s15_gain(master.left), s15_gain(master.right)};
 }
 
 /** The registers, the track and the volumes as they stand now. */

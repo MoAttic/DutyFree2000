@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "client/snd_public.h"
 #include "dfs_check.h"
 #include "g_public.h"
-#include "iop/iop_call.h"
 #include "native_vectors.h"
 #include "shim.h"
 namespace {
@@ -72,8 +72,6 @@ constexpr uint32_t windowsave[] = {0x01FB31C0, 0x01FAB8C0, 0x01FAFC40};
 constexpr uint32_t musicstate[] = {0x003AE31C, 0x003A237C, 0x003C856C};
 constexpr uint32_t gv_musicvolume[] = {0x003537C0, 0x003485B8, 0x00353B58};
 constexpr uint32_t gv_playmusic[] = {0x00353770, 0x00348568, 0x00353B08};
-constexpr uint32_t stream_RPC[] = {0x00205DE8, 0x00205B88, 0x00205DE8};
-constexpr uint32_t soundStart[] = {0x00205518, 0x002052B8, 0x00205518};
 constexpr uint32_t actingsoundStop[] = {0x00238490, 0x00236E30, 0x002387D0};
 constexpr uint32_t text_111[] = {0x01FB3220, 0x01FAB920, 0x01FAFCA0};
 constexpr uint32_t propLabel[] = {0x0039A108, 0x00389918, 0x003B2BE8};
@@ -115,36 +113,19 @@ constexpr uint32_t cammode[] = {0x003AF9D4, 0x003A405C, 0x003C9C3C};
 constexpr uint32_t invincible[] = {0x003AE4D8, 0x003A2540, 0x003C8728};
 constexpr uint32_t printString[] = {0x002E5838, 0x002E12D8, 0x002E5BB8};
 constexpr uint32_t concatenate[] = {0x002E5B5C, 0x002E15FC, 0x002E5EDC};
-constexpr uint32_t soundBuffer[] = {0x01FB2000, 0x01FAA700, 0x01FAEA80};
-uint32_t rpc;
-
 struct MemoryWindows : NativeVectors {
     using NativeVectors::NativeVectors;
     static constexpr uint32_t data = 0x600000, player = 0x602000, page = 0x604000, boxes = 0x605000,
                               pads = 0x606000, links = 0x607000;
     void dependencies() {
-        imports.sif_call = [](const IopCall &call) {
-            rpc = call.fn;
-            return true;
-        };
         word(gv_playsound[index], 0);
         for (int i = 0; i < 4; i++)
             word(actingsound[index] + i * 4, UINT32_MAX);
         auto attach = [&](const uint32_t *address, game_native_fn fn) {
             g_ps2RecompiledFunctionTable[(address[index] - 0x200000) / 4] = fn;
         };
-        for (auto address : {soundStart, actingsoundStop})
-            attach(address,
-                   [](uint8_t *, R5900Context *c, PS2Runtime *) { c->pc = getRegU32(c, 31); });
-        attach(stream_RPC, [](uint8_t *p, R5900Context *c, PS2Runtime *) {
-            rpc = getRegU32(c, 4);
-            for (unsigned i = 0; i < std::size(versions); i++)
-                if (versions[i].gp == getRegU32(c, 28)) {
-                    auto value = getRegU32(c, 5);
-                    std::memcpy(p + soundBuffer[i], &value, 4);
-                }
-            c->pc = getRegU32(c, 31);
-        });
+        attach(actingsoundStop,
+               [](uint8_t *, R5900Context *c, PS2Runtime *) { c->pc = getRegU32(c, 31); });
         attach(concatenate, [](uint8_t *p, R5900Context *c, PS2Runtime *) {
             auto dst = reinterpret_cast<char *>(p + getRegU32(c, 4));
             auto src = reinterpret_cast<char *>(p + getRegU32(c, 5));
@@ -353,12 +334,12 @@ struct MemoryWindows : NativeVectors {
         word(musicstate[index], 7);
         assert(run(musicGetState, Integer, {}) == 7);
         run(musicSetVol, None, {32, 1});
-        assert(rpc == 192 && word_at(soundBuffer[index]) == 0x200020);
+        assert(sound_stream_volume() == 0x200020);
         word(gv_playmusic[index], 1);
         word(gv_musicvolume[index], 16);
         word(lvlevelnum[index], 102);
         run(musicSetFrontEndVolume, None, {});
-        assert(rpc == 176 && word_at(soundBuffer[index]) == 0x1fff1fff);
+        assert(sound_stream_volume() == 0x1fff1fff);
     }
     void inflate() {
         auto state = spadalloc[index];

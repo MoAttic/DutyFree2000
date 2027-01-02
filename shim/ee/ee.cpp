@@ -8,7 +8,6 @@
 #include "ee/guest_parts.h"
 #include "g_oracle.h"
 #include "gs/gs_state.h"
-#include "iop/sound.h"
 #include "ps2_stubs.h"
 #include "ps2_syscalls.h"
 #include "shim.h"
@@ -582,23 +581,8 @@ void sceSifCheckStatRpc(uint8_t *, R5900Context *c, PS2Runtime *) {
     setv0(c, 0);
 }
 
-/** Copies each transfer of a SIF DMA table that targets the IOP into the sound memory. */
-void sceSifSetDma(uint8_t *ram, R5900Context *c, PS2Runtime *) {
-    uint32_t tbl = gpr(c, kRegA0) & kGuestPhysMask, n = gpr(c, kRegA1);
-    for (uint32_t i = 0; i < n; ++i) {
-        uint32_t src = 0, dst = 0, sz = 0;
-        uint32_t entry = tbl + i * kSifDmatEntryBytes;
-        if (entry + kSifDmatEndOffset > PS2_RAM_SIZE) {
-            break;
-        }
-        std::memcpy(&src, ram + entry, kWordBytes);
-        std::memcpy(&dst, ram + entry + kSifDmatDstOffset, kWordBytes);
-        std::memcpy(&sz, ram + entry + kSifDmatSizeOffset, kWordBytes);
-        uint32_t s = src & kGuestPhysMask;
-        if (sz && s + sz <= PS2_RAM_SIZE) {
-            sound_iop_write(dst, ram + s, sz);
-        }
-    }
+/** Answers a transfer to the IOP as done. No server of the shim reads the memory of the IOP. */
+void sceSifSetDma(uint8_t *, R5900Context *c, PS2Runtime *) {
     setv0(c, 1);
 }
 

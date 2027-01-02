@@ -2,7 +2,6 @@
 // The DMA channels, the timers and the register windows of the EE shim.
 #include "ee/ee_state.h"
 #include "gs/gs_state.h"
-#include "iop/sound.h"
 #include "ps2_stubs.h"
 #include "shim.h"
 #include "sys/sys_diagnostics.h"

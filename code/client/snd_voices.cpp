@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The SPU2 register file, voice table, SPU RAM and stream track state the guest drives, and where
-// every voice and the music stand on the guest tick clock. That position is saved state.
+// The voices, the sound memory and the music track that the game drives, and where every voice and
+// the music stand on the guest tick clock. That position is saved state.
 #include "snd_public.h"
 #include "sys/sys_report.h"
 #include "sys/sys_watch.h"
@@ -16,42 +16,13 @@ namespace {
 constexpr uint32_t kSpuRamMask = static_cast<uint32_t>(kSpuRamBytes - 1);
 constexpr unsigned kCores = kSoundCores;
 constexpr unsigned kVoices = kSoundVoices;
-constexpr size_t kRegisterSlots = 0x2000;
-constexpr uint32_t kRegisterMask = 0x3ffe;
-constexpr uint32_t kRegisterLimit = 0x4000;
-using dfs::client::kSpuAddrMask;
-constexpr uint16_t kCommandSwitch = 2;
-constexpr uint16_t kRegKeyOn = 0x1500;
-constexpr uint16_t kRegKeyOff = 0x1600;
-constexpr uint16_t kRegEndx = 0x1700;
-constexpr uint16_t kRegSwitchMask = 0xfffe;
-constexpr uint32_t kRegMasterLeft = 0x0980u;
-constexpr uint32_t kRegMasterRight = 0x0a80u;
-constexpr uint32_t kStreamStepTicks = 20480;
 constexpr uint32_t kStreamVolumeDefault = 0x3fff3fffu;
-constexpr uint32_t kRegisterRecordMask = 0xf8c0;
-constexpr uint32_t kAddressRecordMask = 0xf0c0;
-constexpr uint32_t kAddressRecordBase = 0x2040;
-constexpr unsigned kVoiceMask = 31;
-constexpr unsigned kEffectBytes = kEffectBlockBytes;
-constexpr uint32_t kRecordFieldShift = 8;
-constexpr uint32_t kVoiceFieldMask = 7u;
-constexpr uint32_t kAddressFieldMask = 15u;
-constexpr uint32_t kFieldAdsr1 = 3;
-constexpr uint32_t kFieldAdsr2 = 4;
-constexpr uint32_t kVoiceRegisterBase = 0x0000u;
-constexpr uint32_t kMasterVolumeMask = 0x7fffu;
 
-/** Everything the SPU2 model remembers between guest commands. */
+/** What the game set on the sound chip and on the music. */
 struct State {
-    std::array<std::array<uint32_t, kRegisterSlots>, kCores> regs{};
-    std::array<std::array<uint32_t, kRegisterSlots>, kCores> core_attr{};
-    std::array<std::array<uint8_t, kEffectBytes>, kCores> eff_attr{};
     std::array<std::array<SoundVoiceState, kVoices>, kCores> voices{};
-    std::array<uint32_t, kCores> key_on{}, key_off{}, endx{};
-    uint32_t spu_addr = 0, transfer_size = 0;
+    std::array<SoundMaster, kCores> master{};
     uint32_t stream_volume = kStreamVolumeDefault;
-    uint32_t stream_position = 0;
     uint64_t stream_epoch = 1;
     std::string stream_track;
     unsigned stream_state = kStreamStopped;
@@ -70,110 +41,13 @@ dfs::sys::WatchedMemory &spu_memory() {
     return memory;
 }
 
-/** The slot of a register in the per core register table. */
-size_t register_slot(uint32_t reg) {
-    return (reg & kRegisterMask) >> 1;
-}
-
-/** Starts the voices in the mask: marks them active and counts a key on for the mixer. */
-void set_key_on(unsigned core, uint32_t mask) {
-    State &g = state();
-    g.key_on[core] |= mask;
-    g.key_off[core] &= ~mask;
-    g.endx[core] &= ~mask;
-    for (unsigned v = 0; v < kVoices; ++v) {
-        if ((mask & (1u << v)) != 0u) {
-            SoundVoiceState &vs = g.voices[core][v];
-            vs.active = true;
-            vs.released = false;
-            ++vs.key_on_seq;
-        }
-    }
-}
-
-/** Releases the voices in the mask: marks them idle and counts a key off for the mixer. */
-void set_key_off(unsigned core, uint32_t mask) {
-    State &g = state();
-    g.key_off[core] |= mask;
-    g.key_on[core] &= ~mask;
-    for (unsigned v = 0; v < kVoices; ++v) {
-        if ((mask & (1u << v)) != 0u) {
-            SoundVoiceState &vs = g.voices[core][v];
-            vs.active = false;
-            vs.released = true;
-            ++vs.key_off_seq;
-        }
-    }
-}
-
-/** Stores a write to the volume, pitch or envelope register that a record offset names. */
-void write_voice_register(SoundVoiceState &vs, uint32_t reg, uint32_t value) {
-    const auto half = static_cast<uint16_t>(value);
-    switch ((reg >> kRecordFieldShift) & kVoiceFieldMask) {
-    case 0:
-        vs.voll = half;
-        break;
-    case 1:
-        vs.volr = half;
-        break;
-    case 2:
-        vs.pitch = half;
-        break;
-    case kFieldAdsr1:
-        vs.adsr1 = half;
-        break;
-    case kFieldAdsr2:
-        vs.adsr2 = half;
-        break;
-    default:
-        break;
-    }
-}
-
-/** Stores a write to the start or loop address of a voice. */
-void write_voice_address(SoundVoiceState &vs, uint32_t reg, uint32_t value) {
-    switch ((reg >> kRecordFieldShift) & kAddressFieldMask) {
-    case 0:
-        vs.ssa = value & kSpuAddrMask;
-        break;
-    case 1:
-        vs.lsa = value & kSpuAddrMask;
-        vs.lsa_set = true;
-        break;
-    default:
-        break;
-    }
-}
-
-/** Stores a register write, and routes it to the voice it addresses when it is a voice register. */
-void apply_reg_write(uint32_t reg, uint32_t value) {
-    State &g = state();
-    const unsigned core = reg & 1u;
-    g.regs[core][register_slot(reg)] = value;
-    const unsigned voice = (reg >> 1) & kVoiceMask;
-    if (voice >= kVoices) {
-        return;
-    }
-    SoundVoiceState &vs = g.voices[core][voice];
-    if ((reg & kRegisterRecordMask) == kVoiceRegisterBase) {
-        write_voice_register(vs, reg, value);
-    } else if ((reg & kAddressRecordMask) == kAddressRecordBase) {
-        write_voice_address(vs, reg, value);
-    }
-}
-
-/** Sign extends the 15 bit master volume of a register to 16 bits. */
-int16_t master_volume_value(uint32_t reg_value) {
-    return static_cast<int16_t>(static_cast<int16_t>((reg_value & kMasterVolumeMask) << 1) >> 1);
-}
-
 /** Clears SPU RAM here and on the audio thread. */
 void clear_spu_memory() {
     std::ranges::fill(spu_memory().bytes(), uint8_t{0});
     audio_upload(0, nullptr, kSpuRamBytes);
 }
 
-/** Moves one voice on the tick clock by the frames of a tick, raising ENDX where it ends. */
+/** Moves one voice on the tick clock by the frames of a tick. */
 void run_cursor(unsigned core, unsigned voice, size_t frames) {
     dfs::client::VoiceCursor &at = sound_clock().voices[core][voice];
     const SoundVoiceState &vs = sound_voice(core, voice);
@@ -197,71 +71,43 @@ void run_cursor(unsigned core, unsigned voice, size_t frames) {
 
 void sound_spu_reset() {
     State &g = state();
-    g.regs = {};
-    g.core_attr = {};
-    g.eff_attr = {};
     g.voices = {};
-    g.key_on = {};
-    g.key_off = {};
-    g.endx = {};
-    g.spu_addr = 0;
-    g.transfer_size = 0;
+    g.master = {};
     clear_spu_memory();
 }
 
-void sound_command(uint16_t command, uint16_t reg, uint32_t value) {
-    if (command != kCommandSwitch) {
-        apply_reg_write(reg, value);
-        return;
-    }
-    const unsigned core = reg & 1u;
-    state().regs[core][register_slot(reg)] = value;
-    if ((reg & kRegSwitchMask) == kRegKeyOn) {
-        set_key_on(core, value);
-    }
-    if ((reg & kRegSwitchMask) == kRegKeyOff) {
-        set_key_off(core, value);
-    }
+SoundVoiceTone &sound_voice_tone(unsigned core, unsigned voice) {
+    return state().voices.at(core).at(voice);
 }
 
-uint32_t sound_switch(uint16_t reg) {
-    const State &g = state();
-    const unsigned core = reg & 1u;
-    switch (reg & kRegSwitchMask) {
-    case kRegKeyOn:
-        return g.key_on[core];
-    case kRegKeyOff:
-        return g.key_off[core];
-    case kRegEndx:
-        return g.endx[core];
-    default:
-        return sound_register(core, reg & kRegisterMask);
+void sound_key_on(unsigned core, uint32_t mask) {
+    auto &voices = state().voices.at(core);
+    for (unsigned v = 0; v < kVoices; ++v) {
+        if ((mask & (1u << v)) != 0u) {
+            voices[v].active = true;
+            voices[v].released = false;
+            ++voices[v].key_on_seq;
+        }
     }
 }
 
-void sound_set_attr(uint16_t reg, uint32_t value) {
-    state().core_attr[reg & 1u][register_slot(reg)] = value;
+void sound_key_off(unsigned core, uint32_t mask) {
+    auto &voices = state().voices.at(core);
+    for (unsigned v = 0; v < kVoices; ++v) {
+        if ((mask & (1u << v)) != 0u) {
+            voices[v].active = false;
+            voices[v].released = true;
+            ++voices[v].key_off_seq;
+        }
+    }
 }
 
-uint32_t sound_attr(uint16_t reg) {
-    return state().core_attr[reg & 1u][register_slot(reg)];
+void sound_set_master(unsigned core, SoundMaster master) {
+    state().master.at(core) = master;
 }
 
-void sound_set_effect(unsigned core, const SoundEffect &effect) {
-    state().eff_attr.at(core) = effect;
-}
-
-const SoundEffect &sound_effect(unsigned core) {
-    return state().eff_attr.at(core);
-}
-
-void sound_transfer(uint32_t address, uint32_t size) {
-    state().spu_addr = address + size;
-    state().transfer_size = size;
-}
-
-void sound_transfer_size(uint32_t size) {
-    state().transfer_size = size;
+SoundMaster sound_master(unsigned core) {
+    return state().master.at(core);
 }
 
 void sound_track(const char *track) {
@@ -269,7 +115,6 @@ void sound_track(const char *track) {
     if (track != nullptr) {
         g.stream_track = track;
     }
-    g.stream_position = 0;
     g.stream_state = kStreamStopped;
     ++g.stream_epoch;
 }
@@ -285,14 +130,6 @@ bool sound_volume(uint32_t value) {
     }
     g.stream_volume = value;
     return true;
-}
-
-uint32_t sound_advance() {
-    if (!sound_stream_playing()) {
-        return 0;
-    }
-    ++state().stream_position;
-    return kStreamStepTicks;
 }
 
 void sound_spu_write(uint32_t spu_addr, const void *src, uint32_t size) {
@@ -399,22 +236,6 @@ void walk_mixer(dfs::guest::StateIo &io) {
     }
 }
 
-uint32_t sound_voice_keys(unsigned core) {
-    return core < kCores ? state().key_on[core] : 0;
-}
-
-uint32_t sound_voice_endx(unsigned core) {
-    return core < kCores ? state().endx[core] : 0;
-}
-
-uint32_t sound_register(unsigned core, unsigned reg) {
-    return core < kCores && reg < kRegisterLimit ? state().regs[core][register_slot(reg)] : 0;
-}
-
-uint32_t sound_spu_address() {
-    return state().spu_addr;
-}
-
 bool sound_stream_playing() {
     return state().stream_state == kStreamPlaying;
 }
@@ -452,21 +273,7 @@ void sound_voice_ended(unsigned core, unsigned voice) {
     if (core >= kCores || voice >= kVoices) {
         return;
     }
-    State &g = state();
-    g.endx[core] |= (1u << voice);
-    g.key_on[core] &= ~(1u << voice);
-    g.voices[core][voice].active = false;
-}
-
-void sound_core_master_volume(unsigned core, int16_t &left, int16_t &right) {
-    if (core >= kCores) {
-        left = 0;
-        right = 0;
-        return;
-    }
-    const State &g = state();
-    left = master_volume_value(g.regs[core][register_slot(kRegMasterLeft)]);
-    right = master_volume_value(g.regs[core][register_slot(kRegMasterRight)]);
+    state().voices[core][voice].active = false;
 }
 
 void sound_log_state(const char *scene) {
@@ -479,29 +286,24 @@ void sound_log_state(const char *scene) {
     } else if (g.stream_track.find("1015.MSC") != std::string::npos) {
         scene = "1935-tomb";
     }
-    const unsigned voices = static_cast<unsigned>(__builtin_popcount(g.key_on[0])) +
-                            static_cast<unsigned>(__builtin_popcount(g.key_on[1]));
-    dfs_write_text(stderr,
-                   "sound: scene=%s voices=%u spu_addr=0x%x transfer=%u stream=%s state=%u "
-                   "volume=0x%x position=%u\n",
-                   scene, voices, g.spu_addr, g.transfer_size, g.stream_track.c_str(),
-                   g.stream_state, g.stream_volume, g.stream_position);
+    size_t voices = 0;
+    for (const auto &core : g.voices) {
+        voices += static_cast<size_t>(std::ranges::count_if(core, &SoundVoiceState::active));
+    }
+    dfs_write_text(stderr, "sound: scene=%s voices=%zu stream=%s state=%u volume=0x%x\n", scene,
+                   voices, g.stream_track.c_str(), g.stream_state, g.stream_volume);
 }
 
 void walk_sound(dfs::guest::StateIo &io) {
     using dfs::guest::fields;
     State &g = state();
     for (unsigned core = 0; core < kCores; ++core) {
-        io.raw(g.regs[core]);
-        io.raw(g.core_attr[core]);
-        io.block(g.eff_attr[core]);
         for (SoundVoiceState &v : g.voices[core]) {
-            fields(io, v.voll, v.volr, v.pitch, v.adsr1, v.adsr2, v.ssa, v.lsa, v.lsa_set, v.active,
-                   v.key_on_seq, v.key_off_seq, v.released);
+            fields(io, v.voll, v.volr, v.pitch, v.adsr1, v.adsr2, v.ssa, v.active, v.key_on_seq,
+                   v.key_off_seq, v.released);
         }
-        fields(io, g.key_on[core], g.key_off[core], g.endx[core]);
+        fields(io, g.master[core].left, g.master[core].right);
     }
-    fields(io, g.spu_addr, g.transfer_size, g.stream_volume, g.stream_position, g.stream_epoch,
-           g.stream_state);
+    fields(io, g.stream_volume, g.stream_epoch, g.stream_state);
     dfs::guest::walk_bytes(io, g.stream_track);
 }

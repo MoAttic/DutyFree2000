@@ -5,7 +5,6 @@
 #include "dfs_check.h"
 #include "fakes/fake_disk.h"
 #include "iop/cd.h"
-#include "iop/sound.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -113,7 +112,7 @@ int main() {
     CHECK(std::strcmp(rv, "0200EC20040614") == 0);
 
     // PAL (50 Hz) vs NTSC (59.94 Hz) vblank audio timing.
-    sound_reset_state();
+    sound_reset();
     audio_reset();
     audio_init();
     CHECK(audio_tick_ns() == 16683333ull);

@@ -16,8 +16,6 @@ void walk_vu1(dfs::guest::StateIo &io);
 void walk_gs(dfs::guest::StateIo &io);
 /** The vertices of the primitive being built and the field parity of each buffer. */
 void walk_gs_draw(dfs::guest::StateIo &io);
-/** The memory the sound library wrote on the IOP. */
-void walk_iop_sound(dfs::guest::StateIo &io);
 /** The ragdolls and the poses they start from. */
 void walk_bodies(dfs::guest::StateIo &io);
 /** The disc servers. The disc itself never changes. */

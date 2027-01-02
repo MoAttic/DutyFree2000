@@ -26,16 +26,19 @@ inline constexpr unsigned kStreamStopped = 0;
 inline constexpr unsigned kStreamPaused = 1;
 inline constexpr unsigned kStreamPlaying = 2;
 
-/** The registers of one SPU2 voice the guest wrote, plus the key on and key off event counters. */
-struct SoundVoiceState {
+/** What one voice plays: its volumes, its pitch, its two envelope registers and the start of its
+ *  sample in sound memory. */
+struct SoundVoiceTone {
     uint16_t voll = 0;
     uint16_t volr = 0;
     uint16_t pitch = 0;
     uint16_t adsr1 = 0;
     uint16_t adsr2 = 0;
     uint32_t ssa = 0;
-    uint32_t lsa = 0;
-    bool lsa_set = false;
+};
+
+/** One voice as the game drives it, with the counters of its key on and key off events. */
+struct SoundVoiceState : SoundVoiceTone {
     bool active = false;
     uint64_t key_on_seq = 0;
     uint64_t key_off_seq = 0;
@@ -43,65 +46,36 @@ struct SoundVoiceState {
     bool released = false;
 };
 
-/** Clears all sound state, as a fresh boot has it. */
-void sound_reset();
-/** Clears the SPU2 registers, voices and RAM but keeps the stream track and volume. */
-void sound_spu_reset();
-/** Applies one decoded command in submission order. Type 2 is a switch, others write a register. */
-void sound_command(uint16_t command, uint16_t reg, uint32_t value);
-/** One decoded command as the guest queued it. */
-struct SoundCommand {
-    uint16_t type, reg;
-    uint32_t value;
+/** The volume registers of the two sides of a core. */
+struct SoundMaster {
+    uint16_t left = 0;
+    uint16_t right = 0;
 };
 
-/** Drains the producer in order before RPC completion. No second queue or allocation. */
-template <class Read> void sound_batch(uint32_t count, Read read) {
-    for (uint32_t i = 0; i < count; ++i) {
-        SoundCommand entry{};
-        if (read(i, entry)) {
-            sound_command(entry.type, entry.reg, entry.value);
-        }
-    }
-}
-/** Reads the key on, key off or end of sample switch of a core, or a plain register. */
-uint32_t sound_switch(uint16_t reg);
-/** Stores a core attribute register. */
-void sound_set_attr(uint16_t reg, uint32_t value);
-/** Reads a core attribute register. */
-uint32_t sound_attr(uint16_t reg);
-/** How many bytes one core's effect block holds. */
-inline constexpr size_t kEffectBlockBytes = 64;
-/** The effect block of one core. */
-using SoundEffect = std::array<uint8_t, kEffectBlockBytes>;
-/** Stores the effect block of a core. Fails fast on a core that does not exist. */
-void sound_set_effect(unsigned core, const SoundEffect &effect);
-/** Reads the effect block of a core. Fails fast on a core that does not exist. */
-const SoundEffect &sound_effect(unsigned core);
-/** Records a DMA into SPU RAM: the address after it and its size. */
-void sound_transfer(uint32_t address, uint32_t size);
-/** Records the size of the transfer in flight. */
-void sound_transfer_size(uint32_t size);
+/** Clears all sound state, as a fresh boot has it. */
+void sound_reset();
+/** Clears the voices, the core volumes and the sound memory but keeps the track and its volume. */
+void sound_spu_reset();
+/** What a voice plays, for the game to change. Fails fast on a voice that does not exist. */
+SoundVoiceTone &sound_voice_tone(unsigned core, unsigned voice);
+/** Starts the voices of a mask on what they play now. */
+void sound_key_on(unsigned core, uint32_t mask);
+/** Releases the voices of a mask. */
+void sound_key_off(unsigned core, uint32_t mask);
+/** Sets the volume of a core. */
+void sound_set_master(unsigned core, SoundMaster master);
+/** The volume of a core. */
+SoundMaster sound_master(unsigned core);
 /** Selects the stream track, rewinds it, stops it and bumps the epoch so the mixer restarts. */
 void sound_track(const char *track);
 /** Plays or pauses the selected stream track. */
 void sound_play(bool playing);
 /** Sets the stream volume. False when it already held that value. */
 bool sound_volume(uint32_t value);
-/** Advances the stream one step and returns the guest ticks it spans, zero when not playing. */
-uint32_t sound_advance();
 /** Copies bytes into SPU RAM, wrapping at its end. */
 void sound_spu_write(uint32_t spu_addr, const void *src, uint32_t size);
 /** Prints the sound state under a scene name for the sound log. */
 void sound_log_state(const char *scene);
-/** The key on mask of a core, zero for a core that does not exist. */
-uint32_t sound_voice_keys(unsigned core);
-/** The end of sample mask of a core, zero for a core that does not exist. */
-uint32_t sound_voice_endx(unsigned core);
-/** The stored value of a core register, zero out of range. */
-uint32_t sound_register(unsigned core, unsigned reg);
-/** The SPU RAM address after the last transfer. */
-uint32_t sound_spu_address();
 /** True while the stream track plays. */
 bool sound_stream_playing();
 /** The stream state: zero stopped, one paused, two playing. */
@@ -118,10 +92,8 @@ const uint8_t *sound_spu_ram();
 std::span<uint8_t> sound_spu_memory();
 /** The registers of one voice. A voice that does not exist reads as an idle voice. */
 const SoundVoiceState &sound_voice(unsigned core, unsigned voice);
-/** Marks a voice as ended: sets its end flag and clears its key on bit. */
+/** Marks a voice as ended. */
 void sound_voice_ended(unsigned core, unsigned voice);
-/** Reads the signed master volume of a core, zero for a core that does not exist. */
-void sound_core_master_volume(unsigned core, int16_t &left, int16_t &right);
 
 /** The disc services the stream mixer uses to find and read a track. Both may run on the thread
  *  that reads music ahead, while the guest reads the disc too. */
@@ -143,7 +115,7 @@ struct StreamCursor {
     std::string track;
 };
 
-/** The sound on the guest tick clock: what a saved state keeps and what ENDX follows. */
+/** The sound on the guest tick clock: what a saved state keeps. */
 struct SoundClock {
     SoundCursors voices{};
     StreamCursor stream{};
@@ -162,7 +134,7 @@ void sound_clock_reset();
 /** Follows the guest's track selection, finding a new track on the disc, and the current one
  *  again after the positions jumped. */
 void sound_clock_sync_stream(const AudioDisc &disc);
-/** Moves every voice and the music by the frames one tick owes, raising ENDX where voices end. */
+/** Moves every voice and the music by the frames one tick owes. */
 void sound_clock_run(size_t frames);
 /** Hands bytes the guest wrote to SPU RAM to the audio thread. A null source writes zeros. */
 void audio_upload(uint32_t spu_addr, const void *src, size_t size);
@@ -261,9 +233,9 @@ void audio_sync();
 void audio_render_frames(int16_t *out_stereo, size_t frames);
 /** Prints the mixer counters to stderr under a tag. */
 void audio_log_stats(const char *tag = "stats");
-/** The registers and voices of the sound chip and the music track, without its memory. */
+/** The voices and core volumes of the sound chip and the music track, without its memory. */
 void walk_sound(dfs::guest::StateIo &io);
-/** Where the tick clock stands in every voice and in the music, which the guest sees as ENDX. */
+/** Where the tick clock stands in every voice and in the music. */
 void walk_mixer(dfs::guest::StateIo &io);
 /** The running totals. */
 const AudioStats &audio_stats();

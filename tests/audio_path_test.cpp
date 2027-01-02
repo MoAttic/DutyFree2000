@@ -129,12 +129,9 @@ void hold_a_tone() {
     std::copy_n(blocks, 16, blocks + 16);
     blocks[17] = 3;
     sound_spu_write(0, blocks, sizeof blocks);
-    constexpr SoundCommand queue[] = {{1, 0x0980, 0x3fff}, {1, 0x0a80, 0x3fff}, {1, 0x0000, 0x3fff},
-                                      {1, 0x0100, 0x3fff}, {1, 0x0200, 0x1000}, {1, 0x0300, 0x80ff},
-                                      {1, 0x0400, 0xdfe0}, {2, 0x1500, 1}};
-    for (const auto &entry : queue) {
-        sound_command(entry.type, entry.reg, entry.value);
-    }
+    sound_set_master(0, {0x3fff, 0x3fff});
+    sound_voice_tone(0, 0) = {0x3fff, 0x3fff, 0x1000, 0x80ff, 0xdfe0, 0};
+    sound_key_on(0, 1);
 }
 
 /** The device pulls one block at each period up to now, and the audio thread catches up. */
@@ -385,15 +382,11 @@ std::vector<int16_t> loud_mix_keeps_its_shape(uint64_t hz) {
     std::copy_n(blocks, 16, blocks + 16);
     blocks[17] = 3;
     sound_spu_write(0, blocks, sizeof blocks);
-    sound_command(1, 0x0980, 0x3fff);
-    sound_command(1, 0x0a80, 0x3fff);
-    for (uint16_t voice = 0; voice < 2; ++voice) {
-        const uint16_t at = static_cast<uint16_t>(voice << 1);
-        sound_command(1, static_cast<uint16_t>(0x0000 | at), 0x3fff);
-        sound_command(1, static_cast<uint16_t>(0x0200 | at), 0x1000);
-        sound_command(1, static_cast<uint16_t>(0x0300 | at), 0x80ff);
+    sound_set_master(0, {0x3fff, 0x3fff});
+    for (unsigned voice = 0; voice < 2; ++voice) {
+        sound_voice_tone(0, voice) = {0x3fff, 0, 0x1000, 0x80ff, 0, 0};
     }
-    sound_command(2, 0x1500, 0x3);
+    sound_key_on(0, 0x3);
     const size_t step = kAudioRateHz / hz;
     std::vector<int16_t> out(kLoudFrames * 2);
     for (size_t done = 0; done < kLoudFrames; done += step) {
@@ -673,15 +666,15 @@ void a_jump_keeps_the_note_that_sounds() {
 /** The key events of one tick count in their order. */
 void keys_of_one_tick_keep_their_order() {
     std::vector<int16_t> out(256 * 2);
-    const auto last_after = [&](std::initializer_list<uint16_t> keys) {
+    const auto last_after = [&](std::initializer_list<void (*)(unsigned, uint32_t)> keys) {
         hold_a_tone();
-        for (const uint16_t key : keys) {
-            sound_command(2, key, 1);
+        for (const auto key : keys) {
+            key(0, 1);
         }
         audio_render_frames(out.data(), 256);
         return static_cast<int>(out.back());
     };
-    constexpr uint16_t on = 0x1500, off = 0x1600;
+    constexpr auto on = sound_key_on, off = sound_key_off;
     CHECK(last_after({}) > 200);
     CHECK(last_after({off}) == 0);
     CHECK(last_after({off, on}) > 200);
