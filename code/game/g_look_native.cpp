@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The hooks on the view of a player. The guest turns its view by a stick in playerTick, which reads
-// a byte with a dead zone. The host adds the turn of the mouse to the same two angles right before
-// that, so the guest still holds its own limits, moves, aims and draws with the turned view. The
-// record follows PlayerRecord of the TimeSplitters decompilation (player_layout.h), whose start is
-// the same in all three editions: turn[0] is the heading and turn[2] the pitch, in degrees. Its
-// word aiming is not zero while the player aims with the crosshair, in both aim modes of the game.
-#include "g_native.h"
+// The view of a player. The guest turns its view by a stick in playerTick, which reads a byte with
+// a dead zone. The host adds the turn of the mouse to the same two angles right before that, so the
+// guest still holds its own limits, moves, aims and draws with the turned view. The record follows
+// PlayerRecord of the TimeSplitters decompilation (player_layout.h), whose start is the same in all
+// three editions: turn[0] is the heading and turn[2] the pitch, in degrees. Its word aiming is not
+// zero while the player aims with the crosshair, in both aim modes of the game.
+#include "g_look.h"
+extern "C" {
+#include "g_joy.h"
+#include "g_math.h"
+}
+#include "g_cam_native.h"
 #include "g_public.h"
-#include <cmath>
 #include <optional>
 #include <utility>
 
@@ -43,6 +47,36 @@ std::pair<uint32_t, int32_t> split(int32_t angle) {
     const auto bits = static_cast<uint32_t>(angle);
     return {bits >> kRecordShift, static_cast<int32_t>(bits & kRecordMask)};
 }
+
+/** The guest controller that drives the player of a record. */
+uint32_t controller_of(const GuestCall &call, uint32_t player) {
+    const GuestSymbols &at = call.globals;
+    const uint32_t entry =
+        joy_player(call.word(player), call.sword(at.level), call.sword(at.local_count));
+    return call.word(at.playercontrollers + entry * kWordBytes);
+}
+
+/** The view of a player as the host hears it. */
+GameView view_of(const GuestCall &call, uint32_t player) {
+    // The guest zooms by the field of view, and an override of it scales both.
+    const float normal = dfs_viewFov(static_cast<float>(kNormalFovDegrees));
+    return {.controller = controller_of(call, player),
+            .heading = *call.memory<float>(player + kPlayerHeading),
+            .pitch = *call.memory<float>(player + kPlayerPitch),
+            .zoom = *call.memory<float>(player + kPlayerFov) / normal,
+            .aiming = call.word(player + kPlayerAiming) != 0};
+}
+
+/** The turn of the next player tick: the one of a demo first, else what the mouse did. */
+GameLookTurn next_turn(const GuestCall &call, uint32_t player) {
+    if (const auto demo = std::exchange(g_demo_turn, std::nullopt)) {
+        return *demo;
+    }
+    if (g_look_hooks.take && !game_demo_replaying(call.ram)) {
+        return g_look_hooks.take(controller_of(call, player));
+    }
+    return {};
+}
 } // namespace
 
 void game_set_look_hooks(const GameLookHooks &hooks) {
@@ -66,73 +100,36 @@ void game_look_replay(uint32_t record) {
                                static_cast<int32_t>(record << kRecordShift)};
 }
 
-/** The guest controller that drives the player of a record. */
-uint32_t Call::playerController(uint32_t player) {
-    const uint32_t entry =
-        joy_player(word(player), sword(globals.level), sword(globals.local_count));
-    return word(globals.playercontrollers + entry * kWordBytes);
-}
-
-/** The view of a player as the host hears it. */
-GameView Call::playerView(uint32_t player) {
-    // The guest zooms by the field of view, and an override of it scales both.
-    return {playerController(player), *memory<float>(player + kPlayerHeading),
-            *memory<float>(player + kPlayerPitch),
-            *memory<float>(player + kPlayerFov) /
-                dfs_viewFov(static_cast<float>(kNormalFovDegrees)),
-            word(player + kPlayerAiming) != 0};
-}
-
-/** Turns the view of a player by what its mouse did since the last player tick. */
-void Call::turnView(uint32_t player) {
-    GameLookTurn turn;
-    if (const auto demo = std::exchange(g_demo_turn, std::nullopt)) {
-        turn = *demo;
-    } else if (g_look_hooks.take && !game_demo_replaying(ram)) {
-        turn = g_look_hooks.take(playerController(player));
-    }
-    if (word(player + kPlayerMoveState) == kMovedByGuest) {
+void look_turn(GuestCall &call, uint32_t player) {
+    const GameLookTurn turn = next_turn(call, player);
+    if (call.word(player + kPlayerMoveState) == kMovedByGuest) {
         return;
     }
     if (turn.yaw != 0) {
-        *memory<float>(player + kPlayerHeading) +=
+        *call.memory<float>(player + kPlayerHeading) +=
             static_cast<float>(static_cast<double>(turn.yaw) * kDegreesPerUnit);
     }
     if (turn.pitch != 0) {
-        *memory<float>(player + kPlayerPitch) +=
+        *call.memory<float>(player + kPlayerPitch) +=
             static_cast<float>(static_cast<double>(turn.pitch) * kDegreesPerUnit);
-        slot(player + kPlayerTurnMode) = kPitchByHand;
+        call.slot(player + kPlayerTurnMode) = kPitchByHand;
     }
 }
 
-/** Runs the player tick of the guest with the view turned by the mouse, then tells the host where
- *  the view ended up. */
-void Call::playerTick() {
-    const uint32_t player = viewPlayer();
-    if (player) {
-        turnView(player);
-    }
-    runBody();
-    if (player && g_look_hooks.settled) {
-        g_look_hooks.settled(playerView(player));
+void look_settled(const GuestCall &call, uint32_t player) {
+    if (g_look_hooks.settled) {
+        g_look_hooks.settled(view_of(call, player));
     }
 }
 
-/** Places a player at a start, which every spawn and every teleport of the guest goes through. */
-void Call::playerSetStartPos() {
-    const uint32_t player = arg(0);
-    runBody();
+void look_placed(const GuestCall &call, uint32_t player) {
     if (g_look_hooks.placed) {
-        g_look_hooks.placed(playerView(player));
+        g_look_hooks.placed(view_of(call, player));
     }
 }
 
-/** Sets the camera mode. A change is a cut to a scene, a death camera or back. */
-void Call::camSetMode() {
-    uint32_t &mode = slot(globals.camera);
-    const bool changed = mode != arg(0);
-    mode = arg(0);
-    if (changed && g_look_hooks.cut) {
+void look_cut() {
+    if (g_look_hooks.cut) {
         g_look_hooks.cut();
     }
 }

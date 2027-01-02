@@ -4,7 +4,7 @@
 #include "dfs_check.h"
 #include "fakes/fake_diagnostics.h"
 #include "fakes/mapped_bytes.h"
-#include "g_native.h"
+#include "g_guest.h"
 #include "g_public.h"
 #include "native_table.h"
 extern "C" {

@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The characters that the host adds to the guest. Its character table has rows that no character of
-// the disc fills. They get a name, a body and a voice before the boot. The hooks then let the
-// players walk through them on Character Select and offer them for the bots.
-#include "g_native.h"
+// the disc fills. They get a name, a body and a voice before the boot. The native functions of the
+// front end, of the files and of the sounds then let the players walk through them on Character
+// Select and offer them for the bots.
+#include "g_cast.h"
+#include "g_dl_native.h"
+#include "g_file_native.h"
 #include "g_public.h"
+#include "g_rooms.h"
 #include "sys/sys_time.h"
 extern "C" {
 #include "g_session.h"
@@ -18,20 +22,6 @@ extern "C" {
 #include <vector>
 
 namespace {
-/** The tables of one edition, from the symbol maps of the Decomp. */
-struct CastSymbols {
-    std::string_view version;
-    uint32_t chrs, chr_bytes, props, unlocks, performances, order, sounds, languages, list,
-        list_count, page_states;
-};
-constexpr std::array kEditions = {
-    CastSymbols{"us-2.0", 0x003650e0, 44, 0x003590c0, 0x003331d8, 0x00352fe0, 0x003536b0,
-                0x0031e180, 0x002f2c18, 0x01fc2b48, 0x003aff50, 0x003aff28},
-    CastSymbols{"us-1.1", 0x00359f20, 48, 0x0034def0, 0x00327fb0, 0x00347dd8, 0x003484a8,
-                0x00312ec0, 0, 0x01fbb218, 0x003a4648, 0x003a4620},
-    CastSymbols{"eu", 0x00365470, 44, 0x00359450, 0x00333558, 0x00353378, 0x00353a48, 0x0031e500,
-                0x002f2f98, 0x01fbf5c8, 0x003ca158, 0x003ca130}};
-
 /** The room for names, right below the first byte of the program. The guest builds one of its two
  *  drawing lists from 0x100000 on, and the other one has room for 240000 words (dmalists of
  * boss.c), so no list gets past 0x1ea600. */
@@ -65,9 +55,14 @@ constexpr uint8_t kPageChoosing = 2;
 constexpr uint32_t kPropObjectAt = 32, kPropCharacterAt = 352, kCharacterRow = 4;
 /** From an object: the step that its root took in this tick, which the page adds to its place. */
 constexpr uint32_t kRootStep = 128, kStepFloats = 3;
-/** How long a field of a console lasts in seconds. */
-constexpr float field_seconds(uint64_t nanoseconds) {
-    return static_cast<float>(static_cast<double>(nanoseconds) /
+/** The fields that a PAL console shows in a second. */
+constexpr uint32_t kPalFieldRate = 50;
+
+/** How long a field of the console of an edition lasts in seconds. */
+float field_seconds(const GuestSymbols &at) {
+    const uint64_t field =
+        at.frameRate == kPalFieldRate ? dfs::sys::kPalFieldNs : dfs::sys::kNtscFieldNs;
+    return static_cast<float>(static_cast<double>(field) /
                               static_cast<double>(dfs::sys::kNsPerSecond));
 }
 
@@ -84,27 +79,17 @@ std::array<Shown, kPagePlayers> g_shown;
 /** The rows that a character of the host fills, in the order the players see. */
 std::vector<uint32_t> g_rows;
 
-/** The tables of the edition in play. */
-const CastSymbols &symbols() {
-    const auto at =
-        std::ranges::find(kEditions, std::string_view(game_version()), &CastSymbols::version);
-    if (at == kEditions.end()) {
-        throw std::runtime_error("No edition is chosen for the characters of the packs");
-    }
-    return *at;
-}
-
 /** Writes into the memory of a guest that has not started. */
 class Tables {
   public:
-    Tables(uint8_t *ram, const CastSymbols &at) : ram_(ram), at_(at) {}
+    Tables(uint8_t *ram, const GuestSymbols &at) : ram_(ram), at_(at) {}
 
     /** Gives every row a character that the guest can load. A profile may name one of a pack that
      *  is gone, and it then gets the first of the disc under the name of a blank row. */
     void clear(uint32_t row) {
         const uint32_t models = chr(row) + voice_offset() + kWordBytes;
         const uint32_t first = chr(0) + voice_offset() + kWordBytes;
-        std::memcpy(ram_ + models, ram_ + first, at_.chr_bytes - voice_offset() - kWordBytes);
+        std::memcpy(ram_ + models, ram_ + first, at_.scaleStride - voice_offset() - kWordBytes);
     }
 
     /** Fills one row. */
@@ -115,10 +100,10 @@ class Tables {
         put(body + kGenderOffset, 0);
         put(body, voice(entry));
         for (const uint32_t prop : {row, row + kSelectProps}) {
-            put(at_.props + prop * kPropBytes + kPropSkeletonOffset, 0);
+            put(at_.proptable + prop * kPropBytes + kPropSkeletonOffset, 0);
         }
-        put(at_.unlocks + row * kUnlockBytes, kUnlockOpen);
-        std::memcpy(ram_ + at_.performances + row * sizeof kPerformance, kPerformance.data(),
+        put(at_.unlock_playable_chrs + row * kUnlockBytes, kUnlockOpen);
+        std::memcpy(ram_ + at_.fe_animation_list + row * sizeof kPerformance, kPerformance.data(),
                     sizeof kPerformance);
         name(row, text(entry.title));
     }
@@ -141,7 +126,7 @@ class Tables {
 
   private:
     uint32_t chr(uint32_t row) const {
-        return at_.chrs + row * at_.chr_bytes;
+        return at_.chrs + row * at_.scaleStride;
     }
     /** Where the voice stands in a row: behind two text numbers, or behind two pointers in the
      *  edition that has one language. */
@@ -214,29 +199,34 @@ class Tables {
     }
 
     uint8_t *ram_;
-    const CastSymbols &at_;
+    const GuestSymbols &at_;
     uint32_t next_ = kRoomStart, voices_ = 0;
     std::vector<uint32_t> names_;
 };
 
 /** The place of a row in the order of Character Select, or the end for one of a pack. */
-uint32_t place_of(const Call &call, uint32_t row) {
-    const uint8_t *order = call.memory<uint8_t>(symbols().order, kOrderRows);
+uint32_t place_of(const GuestCall &call, uint32_t row) {
+    const uint8_t *order = call.memory<uint8_t>(call.globals.characterorder, kOrderRows);
     return static_cast<uint32_t>(std::find(order, order + kOrderRows, row) - order);
 }
 
 /** The character in the profile of the player whose page runs. */
-uint32_t &chosen(Call &call) {
-    const uint32_t player = call.word(call.word(call.globals.front));
-    const uint32_t profile = call.word(call.session().playersignon + player * kWordBytes);
-    return call.slot(call.word(call.session().signonarray) +
-                     profile * static_cast<uint32_t>(sizeof(Signon)) + kProfileCharacterOffset);
+uint32_t &chosen(GuestCall &call) {
+    const GuestSymbols &at = call.globals;
+    const uint32_t player = call.word(call.word(at.front));
+    const uint32_t profile = call.word(at.playersignon + player * kWordBytes);
+    return call.slot(call.word(at.signonarray) + profile * static_cast<uint32_t>(sizeof(Signon)) +
+                     kProfileCharacterOffset);
 }
 } // namespace
 
 void game_set_cast(uint8_t *ram, std::span<const GameCastRow> rows) {
+    const GuestSymbols *at = game_symbols();
+    if (!at) {
+        throw std::runtime_error("No edition is chosen for the characters of the packs");
+    }
     g_rows.clear();
-    Tables tables(ram, symbols());
+    Tables tables(ram, *at);
     for (const uint32_t row : kGameBlankRows) {
         tables.clear(row);
     }
@@ -253,51 +243,37 @@ void game_set_cast(uint8_t *ram, std::span<const GameCastRow> rows) {
     }
 }
 
-/** Goes one character on from the one in the profile. The packs stand behind the last character of
- *  the disc. The guest knows its own, and for one it does not know it starts at the end. */
-void Call::browseCast(bool forward) {
-    const uint32_t before = g_rows.empty() ? uint32_t{0} : chosen(*this);
-    const bool of_story = arg(0) != 0;
+void cast_browse(GuestCall &call, bool forward) {
+    const uint32_t before = g_rows.empty() ? uint32_t{0} : chosen(call);
+    const bool of_story = call.arg(0) != 0;
     if (g_rows.empty() || of_story) {
-        return runBody();
+        return call.runBody();
     }
     const auto at = std::ranges::find(g_rows, before);
     const auto edge = forward ? g_rows.end() - 1 : g_rows.begin();
     if (at != g_rows.end() && at != edge) {
-        chosen(*this) = forward ? *std::next(at) : *std::prev(at);
+        chosen(call) = forward ? *std::next(at) : *std::prev(at);
         return;
     }
-    runBody();
+    call.runBody();
     if (at != g_rows.end()) {
         return;
     }
-    const uint32_t from = place_of(*this, before), to = place_of(*this, chosen(*this));
+    const uint32_t from = place_of(call, before), to = place_of(call, chosen(call));
     if (forward ? to <= from : to >= from) {
-        chosen(*this) = forward ? g_rows.front() : g_rows.back();
+        chosen(call) = forward ? g_rows.front() : g_rows.back();
     }
 }
 
-/** Goes to the character before the chosen one. */
-void Call::fxSelectCharLeft() {
-    browseCast(false);
-}
-
-/** Goes to the character behind the chosen one. */
-void Call::fxSelectCharRight() {
-    browseCast(true);
-}
-
-/** The guest calls this right after it listed who may be a bot. */
-void Call::botsetInit() {
-    uint32_t &count = slot(symbols().list_count);
+void cast_offer_bots(GuestCall &call) {
+    uint32_t &count = call.slot(call.globals.chrlistnum);
+    const uint32_t *list = call.memory<uint32_t>(call.globals.chrlist, kListRows);
     for (const uint32_t row : g_rows) {
-        const uint32_t *list = memory<uint32_t>(symbols().list, kListRows);
         if (count < kListRows && std::find(list, list + count, row) == list + count) {
-            slot(symbols().list + count * kWordBytes) = row;
+            call.slot(call.globals.chrlist + count * kWordBytes) = row;
             ++count;
         }
     }
-    runBody();
 }
 
 void game_set_stage_show(GameStageShow show) {
@@ -305,8 +281,7 @@ void game_set_stage_show(GameStageShow show) {
     g_shown = {};
 }
 
-/** Poses the character of a stage after the guest animated the object of it. */
-void Call::poseStage(uint32_t object) {
+void cast_pose_stage(uint32_t object) {
     for (Shown &shown : g_shown) {
         if (shown.drawn && shown.stage.object == object) {
             shown.drawn = false;
@@ -315,61 +290,55 @@ void Call::poseStage(uint32_t object) {
     }
 }
 
-/** Draws the character of a player on Character Select. From the confirm on the host shows one of
- *  its own. The page would add the step of the root to the place of the character, so there is none
- *  while the host poses it. */
-void Call::drawChar() {
-    const uint32_t prop = arg(0), player = word(word(globals.front)) % kPagePlayers;
-    const auto row =
-        static_cast<uint32_t>(*memory<uint16_t>(word(prop + kPropCharacterAt) + kCharacterRow));
+// The page would add the step of the root to the place of the character, so there is none while the
+// host poses it.
+void cast_draw(GuestCall &call) {
+    const GuestSymbols &at = call.globals;
+    const uint32_t prop = call.arg(0), player = call.word(call.word(at.front)) % kPagePlayers;
+    const auto row = static_cast<uint32_t>(
+        *call.memory<uint16_t>(call.word(prop + kPropCharacterAt) + kCharacterRow));
     const bool ours = g_stage_show.pose && std::ranges::find(g_rows, row) != g_rows.end();
     Shown &shown = g_shown[player];
-    if (!ours || *memory<uint8_t>(symbols().page_states + player) <= kPageChoosing) {
+    if (!ours || *call.memory<uint8_t>(at.selectPageStates + player) <= kPageChoosing) {
         shown = {};
-        return runBody();
+        return call.runBody();
     }
     GameStage &stage = shown.stage;
     stage.row = row;
     stage.prop = prop;
-    stage.object = word(prop + kPropObjectAt);
+    stage.object = call.word(prop + kPropObjectAt);
     GameRoomShot shot;
-    stage.seen = shotCamera(shot);
+    stage.seen = shot_camera(call, shot);
     std::ranges::copy(shot.view_projection, std::begin(stage.view_projection));
-    float *step = memory<float>(stage.object + kRootStep, kStepFloats);
+    float *step = call.memory<float>(stage.object + kRootStep, kStepFloats);
     const std::array<float, kStepFloats> held{step[0], step[1], step[2]};
     std::fill_n(step, kStepFloats, 0.0f);
     if (const uint64_t id = g_stage_show.draw(stage)) {
-        kickNativeDraw(id);
+        kick_native_draw(call, id);
     }
-    runBody();
+    call.runBody();
     std::ranges::copy(held, step);
-    const bool pal = symbols().version == "eu";
-    stage.seconds += *memory<float>(globals.env.updateframesf) *
-                     field_seconds(pal ? dfs::sys::kPalFieldNs : dfs::sys::kNtscFieldNs);
+    stage.seconds += *call.memory<float>(at.updateframesf) * field_seconds(at);
     shown.drawn = true;
 }
 
-/** Finds a file in the packs that lie in the memory of the guest. Character Select loads no voice
- *  from the disc and takes it from there. A voice of the host goes into a memory of its own, which
- *  the guest sends to the sound chip in the same tick. The host alone keeps a name there. */
-void Call::fileGetMem() {
-    const uint32_t name = arg(0);
+// Character Select loads no voice from the disc and takes it from the packs in the memory of the
+// guest. A voice of the host goes into a memory of its own, which the guest sends to the sound chip
+// in the same tick. The host alone keeps a name in the room for names.
+std::optional<uint32_t> cast_voice(const GuestCall &call, uint32_t name) {
     const bool ours = name >= kRoomStart && name < kRoomEnd;
-    const auto file = ours ? hostFile(name) : std::nullopt;
+    const auto file = ours ? host_file(call, name) : std::nullopt;
     if (!file || file->size() > kVoiceMemoryBytes) {
-        return runBody();
+        return std::nullopt;
     }
-    std::memcpy(memory<uint8_t>(kVoiceMemory, kVoiceMemoryBytes), file->data(), file->size());
-    result(kVoiceMemory);
+    std::memcpy(call.memory<uint8_t>(kVoiceMemory, kVoiceMemoryBytes), file->data(), file->size());
+    return kVoiceMemory;
 }
 
-/** The guest remembers where it found a sound. The memory of the voices holds another one by the
- *  next time, so it has to ask again. */
-void Call::soundTick() {
+void cast_forget_voices(GuestCall &call) {
+    const uint32_t voices = call.globals.sounds + kFirstVoiceRow * kSoundBytes;
     for (uint32_t i = 0; !g_rows.empty() && i < kGameCastSounds; ++i) {
-        uint32_t &data =
-            slot(symbols().sounds + (kFirstVoiceRow + i) * kSoundBytes + kSoundDataOffset);
+        uint32_t &data = call.slot(voices + i * kSoundBytes + kSoundDataOffset);
         data = data == kVoiceMemory ? 0 : data;
     }
-    runBody();
 }

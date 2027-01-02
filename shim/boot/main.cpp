@@ -16,6 +16,7 @@
 extern "C" {
 #include "g_math.h"
 }
+#include "g_guest.h"
 #include "g_public.h"
 #include "iop/audio_disc.h"
 #include "iop/cd.h"
@@ -85,8 +86,6 @@ constexpr unsigned long long kCallTraceCalls = 3000000;
 
 #if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
 namespace {
-/** The version of the edition the first table of menu symbols belongs to. */
-constexpr const char *kUs20Version = "us-2.0";
 /** The level number of the frontend main menu (lv.c, frontmpgPreload). */
 constexpr uint32_t kFrontendLevel = 102;
 /** The first level number of the menus, the loading screen and the credits. */
@@ -123,40 +122,13 @@ constexpr int kBareFrames = 4;
 constexpr uint32_t kPageTreeParentOffset = 4;
 } // namespace
 
-/** The addresses of the options menu in one edition, from the decomp symbol_addrs.txt. */
-struct MenuSymbols {
-    uint32_t level, state, pause_player;
-    uint32_t front, frontdefs, pages, tree, position, audio_video, page_out;
-    uint32_t igmparms, main_setup, prefs, setup, exit_menu;
-    uint32_t fonts, sound_start, sound_send, sound_empty, tick;
-};
-// Decomp symbol_addrs.txt, in the same order as the settings version selector.
-static constexpr MenuSymbols menus[] = {
-    {0x003ae760, 0x003ae59c, 0x003afe78, 0x003ae7f4, 0x00352da0, 0x01fc01d0, 0x01fc1308,
-     0x003aff2c, 0x00353cd8, 0x00230148, 0x01fb3240, 0x0032aad0, 0x0032a980, 0x0032a7d8,
-     0x00212ae8, 0x003198a8, 0x00205518, 0x00204950, 0x002049b8, 0x003afc4c},
-    {0x003a2a30, 0x003a276c, 0x003a4570, 0x003a2b14, 0x00347b98, 0x01fb88e0, 0x01fb99d8,
-     0x003a4624, 0x00348ad0, 0x0022f1c0, 0x01fab940, 0x0031f820, 0x0031f6d0, 0x0031f528,
-     0x00212138, 0x0030e0d0, 0x002052b8, 0x002046f0, 0x00204758, 0x003a4354},
-    {0x003c89b0, 0x003c87ec, 0x003ca078, 0x003c8a5c, 0x00353138, 0x01fbcc50, 0x01fbdd88,
-     0x003ca134, 0x00354070, 0x00230468, 0x01fafcc0, 0x0032ae50, 0x0032ad00, 0x0032ab58,
-     0x00212ae8, 0x00319c28, 0x00205518, 0x00204950, 0x002049b8, 0x003c9eb4},
-};
-
-/** The index of the edition in the menu symbols. */
+/** The index of the running edition in the base version choices of the options. */
 static int options_version() {
-    if (std::strcmp(game_version(), "eu") == 0) {
-        return 2;
+    const auto *at = std::ranges::find(kGuestEditions, std::string_view(game_version()));
+    if (at == std::end(kGuestEditions)) {
+        throw std::runtime_error("The options know no edition for the program");
     }
-    if (std::strcmp(game_version(), "us-1.1") == 0) {
-        return 1;
-    }
-    return 0;
-}
-
-/** Tells whether the guest menu addresses are known for the running edition. */
-static bool options_supported() {
-    return options_version() != 0 || std::strcmp(game_version(), kUs20Version) == 0;
+    return static_cast<int>(at - std::begin(kGuestEditions));
 }
 
 /** Reads one value of guest memory at an address. */
@@ -169,9 +141,9 @@ template <class T = uint32_t> static T menu_read(uint32_t address) {
 /** Sends the sounds that wait in the queue of the game, which only a running game sends itself, and
  *  empties it so that the game does not send them again. The mixer reads the sound chip once in a
  *  tick, and a held game has none, so it gets a tick here. */
-static void send_menu_sounds(const MenuSymbols &v) {
-    k_call_guest(v.sound_send, 0);
-    k_call_guest(v.sound_empty, 0);
+static void send_menu_sounds(const GuestSymbols &at) {
+    k_call_guest(at.soundBatchExec, 0);
+    k_call_guest(at.soundBatchReset, 0);
     audio_tick();
 }
 
@@ -180,31 +152,32 @@ static void send_menu_sounds(const MenuSymbols &v) {
  *  for as long as it starts. Every machine of a networked match holds the same guest memory, so
  *  there the menu is silent. */
 static void play_menu_sound(MenuCue cue) {
-    if (dfs::sim::networked()) {
+    const GuestSymbols *at = game_symbols();
+    if (!at || dfs::sim::networked()) {
         return;
     }
-    const auto &v = menus[options_version()];
-    const uint32_t tick = menu_read(v.tick);
+    uint8_t *const number = ram_ptr(at->tickframenum);
+    const uint32_t tick = menu_read(at->tickframenum);
     static bool odd = false;
     odd = !odd;
     const uint32_t other = tick - (odd ? 1u : 2u);
-    std::memcpy(ram_ptr(v.tick), &other, sizeof other);
-    k_call_guest(v.sound_start, static_cast<uint32_t>(cue));
-    std::memcpy(ram_ptr(v.tick), &tick, sizeof tick);
-    send_menu_sounds(v);
+    std::memcpy(number, &other, sizeof other);
+    k_call_guest(at->soundStart, static_cast<uint32_t>(cue));
+    std::memcpy(number, &tick, sizeof tick);
+    send_menu_sounds(*at);
 }
 
 /** Tells which options menu the guest shows, if any. */
 static OptionsContext guest_options_context() {
-    if (!options_supported()) {
+    const GuestSymbols *at = game_symbols();
+    if (!at) {
         return OptionsContext::Unavailable;
     }
-    const auto &v = menus[options_version()];
     // lv.c: 102 is the frontend main menu (frontmpgPreload); 104 is the loading screen.
-    if (menu_read(v.level) == kFrontendLevel) {
+    if (menu_read(at->level) == kFrontendLevel) {
         return OptionsContext::Main;
     }
-    if (menu_read(v.state) == kRunningState && menu_read(v.pause_player) < kPlayerCount) {
+    if (menu_read(at->gamestate) == kRunningState && menu_read(at->pauseplayer) < kPlayerCount) {
         return OptionsContext::Pause;
     }
     return OptionsContext::Unavailable;
@@ -213,11 +186,14 @@ static OptionsContext guest_options_context() {
 /** The level the guest has in play, paused or not. Nothing in the menus, at boot and while loading.
  */
 static std::optional<uint32_t> guest_level() {
-    const auto &v = menus[options_version()];
-    const uint32_t level = menu_read(v.level);
+    const GuestSymbols *at = game_symbols();
+    if (!at) {
+        return std::nullopt;
+    }
+    const uint32_t level = menu_read(at->level);
     // game.c: active levels use gamestate 3; 6 and 100..105 are menus/loading/credits.
     const bool playable = level < kFirstMenuLevel && level != kCreditsLevel;
-    if (menu_read(v.state) != kRunningState || !playable) {
+    if (menu_read(at->gamestate) != kRunningState || !playable) {
         return std::nullopt;
     }
     return level;
@@ -225,11 +201,8 @@ static std::optional<uint32_t> guest_level() {
 
 /** Tells whether the guest runs a level that is not paused. */
 static bool guest_in_gameplay() {
-    if (!options_supported()) {
-        return false;
-    }
     // game.c: an unpaused level has pauseplayer -1.
-    return guest_level() && menu_read(menus[options_version()].pause_player) >= kPlayerCount;
+    return guest_level() && menu_read(game_symbols()->pauseplayer) >= kPlayerCount;
 }
 
 /** The tab set that menu/ingame.c keeps per player, with a pending replacement per tab. */
@@ -240,21 +213,22 @@ struct PauseTabs {
 static_assert(sizeof(PauseTabs) == kPauseTabsBytes);
 
 /** Builds the return from the options page of the frontend main menu, or nothing. */
-static dfs::renderer::ReturnToParent main_options_page(const MenuSymbols &v) {
+static dfs::renderer::ReturnToParent main_options_page(const GuestSymbols &at) {
     // front.c: only the active base page, with no dialog or scheduled replacement.
     const bool other_page =
-        menu_read(v.front) != v.frontdefs || menu_read(v.frontdefs + kPageActiveOffset) != 1;
-    if (other_page || menu_read(v.frontdefs + kPageScheduledOffset) ||
-        menu_read(v.pages) != v.audio_video) {
+        menu_read(at.front) != at.frontdefs || menu_read(at.frontdefs + kPageActiveOffset) != 1;
+    if (other_page || menu_read(at.frontdefs + kPageScheduledOffset) ||
+        menu_read(at.pages) != at.audiovideo_page) {
         return {};
     }
     // pageSet writes the current definition. pageOut decrements before reading its parent.
-    const auto pos = menu_read(v.position);
+    const auto pos = menu_read(at.mtreepos);
     if (!pos || pos >= kPageTreeEntries ||
-        menu_read(v.tree + pos * kPageTreeEntryBytes + kPageTreeParentOffset) != v.audio_video) {
+        menu_read(at.mtree + pos * kPageTreeEntryBytes + kPageTreeParentOffset) !=
+            at.audiovideo_page) {
         return {};
     }
-    return [address = v.page_out] { k_call_guest(address, 0); };
+    return [address = at.pageOut] { k_call_guest(address, 0); };
 }
 
 /** Picks the previous enabled tab as the parent of a root tab, or the tab itself if none is. */
@@ -271,12 +245,12 @@ static uint16_t pause_parent_tab(const PauseTabs &tabs, uint16_t tab) {
 }
 
 /** Builds the return from the setup page of the pause menu, or nothing. */
-static dfs::renderer::ReturnToParent pause_options_page(const MenuSymbols &v) {
-    const auto player = menu_read(v.pause_player);
+static dfs::renderer::ReturnToParent pause_options_page(const GuestSymbols &at) {
+    const auto player = menu_read(at.pauseplayer);
     if (player >= kPlayerCount) {
         return {};
     }
-    const uint32_t address = v.igmparms + player * static_cast<uint32_t>(sizeof(PauseTabs));
+    const uint32_t address = at.igmparms + player * static_cast<uint32_t>(sizeof(PauseTabs));
     auto tabs = menu_read<PauseTabs>(address);
     const auto tab = tabs.current;
     if ((tabs.flags & kPauseModeMask) != kPauseRootMode || tab >= kPauseTabCount ||
@@ -284,7 +258,7 @@ static dfs::renderer::ReturnToParent pause_options_page(const MenuSymbols &v) {
         return {};
     }
     const auto page = tabs.items[tab];
-    if (page != v.main_setup && page != v.prefs && page != v.setup) {
+    if (page != at.mainsetup_page && page != at.prefs_page && page != at.setup_page) {
         return {};
     }
 
@@ -292,9 +266,9 @@ static dfs::renderer::ReturnToParent pause_options_page(const MenuSymbols &v) {
     // A pause with no other selectable tab uses the game's normal exit.
     const auto parent = pause_parent_tab(tabs, tab);
     if (parent == tab) {
-        return [exit = v.exit_menu, player] { k_call_guest(exit, player); };
+        return [exit = at.ingamemenuExit, player] { k_call_guest(exit, player); };
     }
-    tabs.items[tab] = v.main_setup;
+    tabs.items[tab] = at.mainsetup_page;
     tabs.depth = 0;
     tabs.current = parent;
     tabs.previous = tab;
@@ -311,20 +285,20 @@ static std::optional<std::array<uint32_t, kPlayerCount>> g_hidden_pages;
 /** Trades the page count of each player for another and gives the ones before. The game neither
  * runs nor draws the pages of a player whose count is zero. */
 static std::array<uint32_t, kPlayerCount>
-trade_page_counts(const MenuSymbols &v, const std::array<uint32_t, kPlayerCount> &counts) {
+trade_page_counts(const GuestSymbols &at, const std::array<uint32_t, kPlayerCount> &counts) {
     std::array<uint32_t, kPlayerCount> before{};
     for (uint32_t player = 0; player < kPlayerCount; ++player) {
-        const uint32_t at = v.frontdefs + player * kFrontBytes + kPageActiveOffset;
-        before[player] = menu_read(at);
-        std::memcpy(ram_ptr(at), &counts[player], sizeof counts[player]);
+        const uint32_t count = at.frontdefs + player * kFrontBytes + kPageActiveOffset;
+        before[player] = menu_read(count);
+        std::memcpy(ram_ptr(count), &counts[player], sizeof counts[player]);
     }
     return before;
 }
 
 /** Shows the pause menu of the game again. */
-static void show_pause_menu(const MenuSymbols &v) {
+static void show_pause_menu(const GuestSymbols &at) {
     if (g_hidden_pages) {
-        trade_page_counts(v, *g_hidden_pages);
+        trade_page_counts(at, *g_hidden_pages);
         g_hidden_pages.reset();
     }
 }
@@ -333,15 +307,15 @@ static void show_pause_menu(const MenuSymbols &v) {
  *  show through the options with its own darkening. The game goes without its menu for a few
  * frames. It counts each frame it draws in its tick number, however often the screen shows one.
  * Every machine of a networked match holds the same guest memory, so there the menu stays. */
-static bool bare_match(const MenuSymbols &v) {
+static bool bare_match(const GuestSymbols &at) {
     static uint32_t last_tick = 0;
     static int frames = 0;
     if (dfs::sim::networked()) {
         return true;
     }
-    const uint32_t tick = menu_read(v.tick);
+    const uint32_t tick = menu_read(at.tickframenum);
     if (!g_hidden_pages) {
-        g_hidden_pages = trade_page_counts(v, {});
+        g_hidden_pages = trade_page_counts(at, {});
         last_tick = tick;
         frames = 0;
     }
@@ -360,19 +334,22 @@ static bool guest_menu_waits() {
 /** Builds the return from the options page the guest shows in a context, or nothing. The game
  * played a sound for the page that opens, so that one is sent before the menu holds the game. */
 static dfs::renderer::ReturnToParent guest_options_page(OptionsContext context) {
-    const auto &v = menus[options_version()];
+    const GuestSymbols *at = game_symbols();
+    if (!at) {
+        return {};
+    }
     dfs::renderer::ReturnToParent back;
     if (context == OptionsContext::Main) {
-        back = main_options_page(v);
+        back = main_options_page(*at);
     } else if (context == OptionsContext::Pause) {
-        back = pause_options_page(v);
-        if (back && !bare_match(v)) {
+        back = pause_options_page(*at);
+        if (back && !bare_match(*at)) {
             return {};
         }
     }
-    show_pause_menu(v);
+    show_pause_menu(*at);
     if (back && !dfs::sim::networked()) {
-        send_menu_sounds(v);
+        send_menu_sounds(*at);
     }
     return back;
 }
@@ -453,7 +430,7 @@ static std::filesystem::path g_data_folder;
  *  with N taken from lvlevelnum, which is the address read here. Level 100, the map maker, is built
  *  from tiles and has no such file. */
 static std::optional<dfs::renderer::LightSite> guest_light_site() {
-    if (!options_supported()) {
+    if (!game_symbols()) {
         return std::nullopt;
     }
     return dfs::renderer::LightSite{guest_level(), g_data_folder, dfs::sim::networked()};
@@ -644,13 +621,13 @@ static std::shared_ptr<dfs::Engine> open_game_engine() {
 #if defined(TS_WITH_SDL) || defined(_WIN32) || defined(__ANDROID__)
 /** Gives the menus the letters of the program and the cursors of the pack it lies in. */
 static void offer_menu_art(const df::Elf &elf, const std::string &path) {
-    if (!options_supported()) {
+    const GuestSymbols *at = game_symbols();
+    if (!at) {
         return;
     }
     game_use_menu_art(
         df::level::read_letter_tables(
-            [&elf](uint32_t address, uint32_t size) { return elf.view(address, size); },
-            menus[options_version()].fonts),
+            [&elf](uint32_t address, uint32_t size) { return elf.view(address, size); }, at->fonts),
         std::filesystem::absolute(path).parent_path());
 }
 #endif
