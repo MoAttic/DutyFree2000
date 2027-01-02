@@ -605,7 +605,8 @@ bool same_tests(const MoTechGpuPipeline &a, const MoTechGpuPipeline &b) {
     const bool origin = a.scissor.x == b.scissor.x && a.scissor.y == b.scissor.y;
     const bool extent = a.scissor.width == b.scissor.width && a.scissor.height == b.scissor.height;
     const bool tests = alpha && depth && origin;
-    return tests && extent && a.color_mask == b.color_mask;
+    const bool written = a.color_mask == b.color_mask && a.depth_color == b.depth_color;
+    return tests && extent && written;
 }
 } // namespace
 

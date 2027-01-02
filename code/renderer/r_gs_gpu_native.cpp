@@ -418,7 +418,6 @@ void Bridge::add_resident(const MoTechGpuPipeline &pipeline, const MeshSource &s
     placed.placement = placement.get();
     add_draw(placed, first, count);
     pass_.placements.push_back(placement);
-    pass_.residents.push_back({placement.get(), &geometry, source, frame});
 }
 
 /** Records a native mesh in clip space, clipped at the near plane and culled by the material, or a

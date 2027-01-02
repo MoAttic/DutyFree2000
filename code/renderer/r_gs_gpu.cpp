@@ -195,9 +195,6 @@ void Bridge::flush_pass() {
         coalesce(pass_.draws, pass_.vertices, room_);
         const TargetRec *rec = named(pass_.target);
         const bool viewed = rec && rec->depth_view != MOTECH_GPU_NO_NAME;
-        if (viewed) {
-            stage_resident_depth();
-        }
         place_vertices(pass_.vertices, list_);
         list_.pass(pass, room_.draws);
         if (viewed) {
@@ -215,31 +212,6 @@ void Bridge::flush_pass() {
     pass_.meshes.clear();
     pass_.worlds.clear();
     pass_.placements.clear();
-    pass_.residents.clear();
-}
-
-/** Stages the depth draws of the ordered pass. The depth ramp takes the depth of each vertex, which
- *  the placement of a resident draw leaves to the device, so the ramp alone gets the triangles of
- *  such a draw worked out here and recorded for as long as the staging runs. */
-void Bridge::stage_resident_depth() {
-    const std::vector<MoTechGpuDraw> ordered = room_.draws;
-    const size_t recorded = pass_.vertices.size();
-    for (MoTechGpuDraw &draw : room_.draws) {
-        if (!draw.pipeline.placement) {
-            continue;
-        }
-        const ResidentDraw &resident = *std::find_if(
-            pass_.residents.begin(), pass_.residents.end(),
-            [&draw](const ResidentDraw &r) { return r.placement == draw.pipeline.placement; });
-        const MeshDraw &md = resident.source.draw();
-        draw.pipeline.placement = nullptr;
-        draw.first_vertex = uint32_t(pass_.vertices.size());
-        append_mesh(md, *resident.geometry, md.view_projection, resident.frame, pass_.vertices);
-        draw.vertex_count = uint32_t(pass_.vertices.size()) - draw.first_vertex;
-    }
-    stage_depth_draws();
-    pass_.vertices.resize(recorded);
-    room_.draws = ordered;
 }
 
 /** The picture of the shown display in a target, in its pixels. */

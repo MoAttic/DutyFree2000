@@ -2,44 +2,17 @@
 // The depth the guest reads back. The game copies its Z buffer to memory and tests its glows
 // against it, and the device keeps depth in a plane no readback reaches. So a Z buffer the guest
 // has read once gets a color view: every draw that writes depth runs once more into it, passing
-// only where its depth is the stored one, and a ramp texture turns that depth into the color.
+// only where its depth is the stored one, and the device writes that depth as the color. The draw
+// names the vertices or the placed mesh it had, so the view streams nothing of its own.
 #include "r_gs_gpu_bridge.h"
 #include <algorithm>
-#include <cmath>
 
 namespace dfs::renderer::bridge {
 namespace {
-/** The side of the ramp: one byte of the value on each axis. */
-constexpr int kRampSide = 256;
-/** The largest value of a 16 bit depth. */
-constexpr float kDepth16 = 65535.0f;
-/** Added to a value before it names a texel, so that float error never takes it one below. */
-constexpr float kRampBias = 1.0f / 16.0f;
-/** The opaque alpha of a ramp texel and of a clear of the view. */
-constexpr uint32_t kOpaque = 0xFF000000u;
 /** The bits of a view pixel that hold the depth: the low byte red and the high byte green. */
 constexpr uint32_t kDepthBits = 0xFFFFu;
 /** The vertices of the two triangles of the probe. */
 constexpr uint32_t kProbeVertices = 6;
-
-/** The pixel of the view that stands for a depth of 0 to 1. */
-uint32_t encoded(float depth) {
-    return kOpaque | uint32_t(std::clamp(depth * kDepth16 + kRampBias, 0.0f, kDepth16));
-}
-
-/** Points a vertex at the texel of its own depth. A clip space vertex stores 1 - z / w, which is
- *  affine on the screen, so its coordinates are weighed by w and divided by it again. */
-MoTechGpuVertex ramped(const MoTechGpuVertex &from, MoTechGpuSpace space) {
-    MoTechGpuVertex v = from;
-    const float w = space == MOTECH_GPU_SPACE_CLIP ? v.w : 1.0f;
-    const float depth = space == MOTECH_GPU_SPACE_CLIP ? 1.0f - v.z / v.w : v.z;
-    const float value = depth * kDepth16 + kRampBias;
-    v.s = value / float(kRampSide) * w;
-    v.t = value / float(kRampSide * kRampSide) * w;
-    v.q = w;
-    v.fog = 0.0f;
-    return v;
-}
 
 /** Says whether the format is a 16 bit depth, the only kind a view holds. */
 bool depth16(int psm) {
@@ -57,36 +30,24 @@ bool answers(const TargetRec &rec, int psm, uint32_t bw, sys::Rect rect) {
 }
 } // namespace
 
-/** Collects the draws of the ordered pass that write depth, pointed at the ramp. It reads the
- *  vertices of the pass, so it runs before they move to the list. */
-void Bridge::stage_depth_draws() {
+/** Brings the view up to the pass just recorded: clears it where the pass cleared the depth and
+ *  draws what wrote depth again, as the color of its depth. It names the vertices that the draws of
+ *  the pass have in the list, so it runs after they moved there. */
+void Bridge::record_depth_pass(const TargetRec &rec, std::optional<float> cleared) {
     depth_draws_.clear();
-    depth_vertices_.clear();
     for (const MoTechGpuDraw &draw : room_.draws) {
         const MoTechGpuPipeline &from = draw.pipeline;
         if (!from.depth_write) {
             continue;
         }
-        const auto space = static_cast<MoTechGpuSpace>(from.space);
-        MoTechGpuPipeline p = base_pipeline(space, {0, 0, 0, 0});
+        MoTechGpuPipeline p = base_pipeline(static_cast<MoTechGpuSpace>(from.space), {0, 0, 0, 0});
         p.scissor = from.scissor;
-        p.one = 1.0f; // the texel bytes are the value
         p.depth_test = 1;
         p.depth_compare = MOTECH_GPU_COMPARE_EQUAL;
-        p.textured = 1;
-        p.sampler = base_sampler(depth_ramp_);
-        p.sampler.function = MOTECH_GPU_TEX_DECAL;
-        const auto first = uint32_t(depth_vertices_.size());
-        for (uint32_t i = 0; i < draw.vertex_count; ++i) {
-            depth_vertices_.push_back(ramped(pass_.vertices[draw.first_vertex + i], space));
-        }
-        depth_draws_.push_back({p, first, draw.vertex_count});
+        p.depth_color = 1;
+        p.placement = from.placement;
+        depth_draws_.push_back({p, draw.first_vertex, draw.vertex_count});
     }
-}
-
-/** Brings the view up to the pass just recorded: clears it where the pass cleared the depth and
- *  draws the staged values against the depth plane of the target. */
-void Bridge::record_depth_pass(const TargetRec &rec, std::optional<float> cleared) {
     if (!cleared && depth_draws_.empty()) {
         return;
     }
@@ -94,33 +55,12 @@ void Bridge::record_depth_pass(const TargetRec &rec, std::optional<float> cleare
     pass.color = rec.depth_view;
     pass.depth = rec.name;
     pass.clears_color = cleared ? 1 : 0;
-    pass.clear_color = cleared ? encoded(*cleared) : 0;
-    if (!depth_draws_.empty()) {
-        const uint32_t base = list_.add_vertices(depth_vertices_);
-        for (MoTechGpuDraw &draw : depth_draws_) {
-            draw.first_vertex += base;
-        }
-    }
+    pass.clear_color = cleared ? motech_gpu_depth_color(*cleared) : 0;
     list_.pass(pass, depth_draws_);
-}
-
-/** Uploads the ramp once: the texel at x and y holds the value whose low byte is x. */
-void Bridge::make_depth_ramp() {
-    if (depth_ramp_ != MOTECH_GPU_NO_NAME) {
-        return;
-    }
-    std::vector<uint32_t> texels(size_t(kRampSide) * size_t(kRampSide));
-    for (size_t i = 0; i < texels.size(); ++i) {
-        texels[i] = kOpaque | uint32_t(i);
-    }
-    depth_ramp_ = next_name_++;
-    list_.create_texture(depth_ramp_, {kRampSide, kRampSide}, 1);
-    list_.upload_texture(depth_ramp_, 0, {kRampSide, kRampSide}, std::move(texels));
 }
 
 /** Makes the view of a target, which starts at the farthest value. */
 void Bridge::make_depth_view(TargetRec &rec) {
-    make_depth_ramp();
     rec.depth_view = next_name_++;
     list_.create_target(rec.depth_view, rec.size, false);
 }
@@ -136,7 +76,7 @@ void Bridge::resize_depth_view(const TargetRec &rec, bool depth_lost) {
         MoTechGpuPassCommand pass{};
         pass.color = rec.depth_view;
         pass.clears_color = 1;
-        pass.clear_color = encoded(0.0f);
+        pass.clear_color = motech_gpu_depth_color(0.0f);
         list_.pass(pass, {});
     }
 }
@@ -248,15 +188,12 @@ std::vector<uint16_t> Bridge::depth_needed(int psm, uint32_t bp, uint32_t bw, sy
 
 /** Destroys the objects of the depth views that belong to no target. */
 void Bridge::drop_depth_objects() {
-    for (const uint32_t texture : {depth_ramp_, probe_.texture}) {
-        if (texture != MOTECH_GPU_NO_NAME) {
-            list_.destroy_texture(texture);
-        }
+    if (probe_.texture != MOTECH_GPU_NO_NAME) {
+        list_.destroy_texture(probe_.texture);
     }
     if (probe_.target != MOTECH_GPU_NO_NAME) {
         list_.destroy_target(probe_.target);
     }
-    depth_ramp_ = MOTECH_GPU_NO_NAME;
     probe_ = {};
 }
 } // namespace dfs::renderer::bridge

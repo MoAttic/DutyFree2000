@@ -17,6 +17,9 @@ constexpr int kWide = 64, kHigh = 32;
 constexpr uint32_t kOtherRoom = 4;
 constexpr int kZ16 = 0x32;
 constexpr uint32_t kDepthBase = 0x3000;
+/** The pixel in the middle of the target and the depth of the made up room there. */
+constexpr sys::Rect kMiddle{kWide / 2, kHigh / 2, 1, 1};
+constexpr int kMiddleDepth = 32767;
 constexpr LightChoice kAuthentic{MOTECH_LIGHT_BACKEND_AUTHENTIC, false};
 constexpr LightChoice kBaked{MOTECH_LIGHT_BACKEND_BAKED, false};
 constexpr LightChoice kDynamic{MOTECH_LIGHT_BACKEND_TRACED, false};
@@ -187,7 +190,7 @@ void authentic_tints_a_room_as_the_game_does() {
 }
 
 /** The vertices of a level go to the device once. Every later picture, also one in which the light
- *  of the room changed, streams none. */
+ *  of the room changed, streams none, and neither does the depth that the guest reads of it. */
 void no_room_vertex_is_streamed_after_the_load() {
     const MoTechLightSceneLight lights[] = {{sun(0.5f), 0}, {sun(0.25f), kRoom}};
     const Files files = files_of({.lights = lights});
@@ -198,12 +201,16 @@ void no_room_vertex_is_streamed_after_the_load() {
         RoomWorld world;
         CHECK(build_room_world(level, mode, world).empty());
         g_streamed = g_meshes_made = 0;
+        bool viewed = false; // the first read of a depth buffer only makes its view
         for (const float share : {1.0f, 0.5f, 0.25f}) {
             const RoomScale room{kRoom, {share, share, share}, {share, share, share, share}};
             const uint64_t id = submit_room(world, frame_of({room}), kRoom, kOpaquePass);
             CHECK(id != 0);
             gs_gpu_native_draw(id, target(), {});
             CHECK(red_at(kWide / 2) > 0);
+            const auto depth = gs_gpu_depth_needed(kZ16, kDepthBase, 1, kMiddle);
+            CHECK(depth.size() == 1 && (!viewed || std::abs(int(depth[0]) - kMiddleDepth) <= 2));
+            viewed = true;
         }
         CHECK(g_streamed == 0 && g_meshes_made == 1);
     }
@@ -291,15 +298,14 @@ void painted_alpha_thins_a_blended_surface() {
 void depth_is_that_of_the_guest() {
     const MoTechLightSceneLight lights[] = {{sun(1.0f), 0}};
     CHECK(show({.lights = lights, .baked = false}, kDynamic.mode) == 1);
-    const sys::Rect middle{kWide / 2, kHigh / 2, 1, 1};
     // The first read of a depth buffer only makes its view, so the room is drawn once more.
-    (void)gs_gpu_depth_needed(kZ16, kDepthBase, 1, middle);
+    (void)gs_gpu_depth_needed(kZ16, kDepthBase, 1, kMiddle);
     gs_gpu_native_draw(next_draw_id() - 1, target(), {});
-    const auto depth = gs_gpu_depth_needed(kZ16, kDepthBase, 1, middle);
-    CHECK(depth.size() == 1 && std::abs(int(depth[0]) - 32767) <= 2);
+    const auto depth = gs_gpu_depth_needed(kZ16, kDepthBase, 1, kMiddle);
+    CHECK(depth.size() == 1 && std::abs(int(depth[0]) - kMiddleDepth) <= 2);
 }
 
-/** Two draws that differ only in their lightmap are not one device call. */
+/** Two draws that differ only in their lightmap or in showing their depth stay two device calls. */
 void lightmaps_keep_draws_apart() {
     MoTechGpuPipeline a{};
     a.lightmapped = 1;
@@ -307,6 +313,9 @@ void lightmaps_keep_draws_apart() {
     MoTechGpuPipeline b = a;
     CHECK(sys::gpu_same_pipeline(a, b));
     b.lightmap.texture = 2;
+    CHECK(!sys::gpu_same_pipeline(a, b));
+    b = a;
+    b.depth_color = 1;
     CHECK(!sys::gpu_same_pipeline(a, b));
     b = a;
     b.lightmapped = 0;

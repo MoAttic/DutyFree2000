@@ -330,15 +330,6 @@ struct FlatDraw {
 void drop_overlays(std::span<const MoTechGpuVertex> vertices, const FlatFrame &frame,
                    std::vector<FlatDraw> &flat, std::vector<FlatBox> &boxes, FlatRoom &room);
 
-/** A resident draw of the open pass, with what it takes to work out its triangles on the CPU. The
- *  registry keeps the geometry in place until it is cleared, and a clear ends the pass first. */
-struct ResidentDraw {
-    const MoTechGpuPlacement *placement = nullptr;
-    const Mesh *geometry = nullptr;
-    MeshSource source;
-    PolygonFrame frame{};
-};
-
 /** The pass the recorder has open: the target it draws into, what it clears first and its draws. */
 struct OpenPass {
     uint32_t target = MOTECH_GPU_NO_NAME;
@@ -357,7 +348,6 @@ struct OpenPass {
     std::vector<WorldRun> worlds; /**< The guest draws that can. */
     /** What the draws of resident meshes point at. */
     std::vector<std::shared_ptr<const MoTechGpuPlacement>> placements;
-    std::vector<ResidentDraw> residents; /**< For a depth that the guest reads. */
 };
 
 /** Owns the storage of the kept passes. A pass that no recording and no kept frame shares any more
@@ -583,10 +573,8 @@ class Bridge {
     std::array<CachedPlan, kPlanCacheSize> plans_{};
     size_t next_plan_ = 0;
     uint64_t depth_clock_ = 0;
-    uint32_t depth_ramp_ = MOTECH_GPU_NO_NAME;
     DepthProbe probe_;
     std::vector<MoTechGpuDraw> depth_draws_; /**< Room for the draws of one depth pass. */
-    std::vector<MoTechGpuVertex> depth_vertices_;
     std::array<KeptFrame, kKeptFrames> kept_{};
     std::array<RedrawTarget, 2> redrawn_{}; /**< Of the shown field and of the other one. */
     std::vector<MoTechGpuDraw> redraws_;    /**< Room for the draws of one pass drawn again. */
@@ -633,9 +621,7 @@ class Bridge {
     bool resolve_texture(const GsDraw &draw, MoTechGpuSampler &sampler, uint32_t &alpha);
     uint32_t copy_of(TargetRec &source, sys::Size region, float &uv_scale);
     TargetRec *owner(uint32_t bp, int &row_offset);
-    void stage_depth_draws();
     void record_depth_pass(const TargetRec &rec, std::optional<float> cleared);
-    void make_depth_ramp();
     void make_depth_view(TargetRec &rec);
     void resize_depth_view(const TargetRec &rec, bool depth_lost);
     TargetRec *depth_owner(uint32_t bp);
@@ -648,7 +634,6 @@ class Bridge {
     uint32_t mesh_of(MeshHandle handle, const Mesh &geometry);
     void add_resident(const MoTechGpuPipeline &pipeline, const MeshSource &source,
                       const PolygonFrame &frame, const Mesh &geometry);
-    void stage_resident_depth();
 };
 
 /** Packs a scale into one word, so another thread can hand it over at once. */
