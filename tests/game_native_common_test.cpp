@@ -404,14 +404,11 @@ struct Common : NativeVectors {
     }
 
     void links() {
-        g_heard.clear();
-        for (const uint32_t part :
-             {at.joyMtapTick, at.controllerTick, at.cheatTick, at.replayTick}) {
-            attach(part, hear);
-        }
+        // The tick polls the controllers, and starts with the first port.
+        word(at.joy_justdisconnected, 1);
+        word(at.mtappollcount, 0);
         call(at.ilinkTick);
-        // Eight controllers, the adapters before them, and the cheats and the replay after them.
-        assert(g_heard.size() == (at.earlyUS ? 10u : 11u) && g_heard[1] == at.controllers);
+        assert(!word_at(at.joy_justdisconnected) && word_at(at.mtappollcount) == 1);
         call(at.ilinkMake);
         call(at.ilinkConnect);
         call(at.ilinkSetNumLocalPlayers, {3});
