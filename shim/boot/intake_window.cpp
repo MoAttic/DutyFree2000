@@ -38,8 +38,9 @@ constexpr uint64_t kMostSettleNs = 2'000'000'000;
 constexpr double kSecondNs = 1e9;
 /** The rows of a screen that repairs: the lost pack, the disc and the disc it keeps. */
 constexpr size_t kRepairRows = 3;
-/** The bytes of a mebibyte. */
-constexpr size_t kBytesPerMiB = size_t{1} << 20;
+/** The bytes of a kibibyte and of a mebibyte. */
+constexpr size_t kBytesPerKiB = 1024;
+constexpr size_t kBytesPerMiB = kBytesPerKiB * kBytesPerKiB;
 /** The most mebibytes of a sound of the disc. */
 constexpr size_t kMostSoundMiB = 4;
 constexpr size_t kMostSoundBytes = kMostSoundMiB * kBytesPerMiB;
