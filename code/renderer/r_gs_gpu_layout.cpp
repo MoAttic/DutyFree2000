@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Where the 2D draws of the guest sit in a picture wider than 4 by 3. The guest places them for a
 // 4 by 3 frame, and the wider frame stretches them. Only the columns are compressed back, around
-// an anchor. World draws are left alone, since the projection already widens them.
+// an anchor. World draws are left alone, since the projection already widens them. The glow of a
+// light stands at a place of the world, so its own middle is its anchor.
 #include "r_gs_gpu_bridge.h"
 #include <algorithm>
 #include <cmath>
@@ -13,6 +14,8 @@ namespace bridge {
 namespace {
 /** The value of ZTST that always passes. */
 constexpr int kZtstAlways = 1;
+/** The terms of ALPHA that add the weighed source to what lies under it. */
+constexpr int kTermSource = 0, kTermDestination = 1, kTermZero = 2;
 /** The share of the picture width two boxes may be apart and still be one element. */
 constexpr float kGapShare = 1.0f / 40.0f;
 /** The share of the picture width of the band at each side that an element anchors from. */
@@ -138,6 +141,21 @@ bool screen_space(const GsDraw &draw) {
 
 bool world_space(const GsDraw &draw) {
     return draw.kind == GsPrimitive::Triangle && !flat_to_screen(draw) && !in_front(draw);
+}
+
+bool light_sprite(const GsDraw &draw) {
+    const GsPixelState &s = draw.state;
+    const bool adds =
+        s.abe && s.ab_a == kTermSource && s.ab_b == kTermZero && s.ab_d == kTermDestination;
+    const bool textured = draw.kind == GsPrimitive::Sprite && draw.texture.enabled;
+    return textured && adds && draw.target.zmsk && in_front(draw);
+}
+
+void narrow(std::span<MoTechGpuVertex> vertices, const FlatBox &box, float kept) {
+    const float middle = (box.x0 + box.x1) * 0.5f;
+    for (MoTechGpuVertex &v : vertices) {
+        v.x = middle + (v.x - middle) * kept;
+    }
 }
 
 bool covers_width(const FlatBox &box, const FlatFrame &frame) {

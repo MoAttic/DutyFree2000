@@ -288,6 +288,12 @@ struct FlatPlace {
 bool screen_space(const GsDraw &draw);
 /** Says whether a draw is a depth tested triangle in perspective. */
 bool world_space(const GsDraw &draw);
+/** Says whether a draw over a world is the glow or the flare of a light. zbtestGfx (fx/zbtest.c)
+ *  projects the light itself and draws a textured sprite there with the depth state of the HUD. It
+ *  adds its color, while the HUD and the menus over a world blend theirs. */
+bool light_sprite(const GsDraw &draw);
+/** Compresses the columns of a draw around the middle of its box. */
+void narrow(std::span<MoTechGpuVertex> vertices, const FlatBox &box, float kept);
 /** Says whether a box reaches the left and the right edge of the frame. */
 bool covers_width(const FlatBox &box, const FlatFrame &frame);
 /** Says whether a box reaches the top and the bottom edge of the frame. */

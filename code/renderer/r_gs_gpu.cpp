@@ -226,7 +226,8 @@ FlatFrame Bridge::flat_frame(const TargetRec &rec) const {
 
 /** Marks a target that a world draw went into, and keeps a 2D draw of a display sized buffer for
  *  placing. A copy of a buffer covers what it was taken from, and an untextured fill that reaches
- *  two edges clears or fades the screen, so both stay as they are. */
+ *  two edges clears or fades the screen, so both stay as they are. The glow of a light over a world
+ *  keeps its middle and joins no element. */
 void Bridge::note_layout(TargetRec &rec, const GsDraw &draw, const FlatDraw &flat) {
     if (world_space(draw)) {
         rec.world_until = field_ + kWorldFields;
@@ -241,12 +242,16 @@ void Bridge::note_layout(TargetRec &rec, const GsDraw &draw, const FlatDraw &fla
     if (!placeable || copy || !screen_space(draw)) {
         return;
     }
-    const std::span<const MoTechGpuVertex> added =
+    const std::span<MoTechGpuVertex> added =
         std::span(pass_.vertices).subspan(flat.first, flat.end - flat.first);
     FlatBox box{added[0].x, added[0].y, added[0].x, added[0].y};
     for (const MoTechGpuVertex &v : added) {
         box = {std::min(box.x0, v.x), std::min(box.y0, v.y), std::max(box.x1, v.x),
                std::max(box.y1, v.y)};
+    }
+    if (rec.world_until > field_ && light_sprite(draw)) {
+        narrow(added, box, squeeze.load(std::memory_order_acquire));
+        return;
     }
     const FlatFrame frame = flat_frame(rec);
     const bool spans = covers_width(box, frame) || covers_height(box, frame);

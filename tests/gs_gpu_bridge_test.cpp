@@ -769,6 +769,58 @@ void flat_weapon_faces_stay() {
     }
 }
 
+/** A textured sprite that masks the depth, passes every depth test and adds or blends its color, as
+ *  zbtestGfx and hudGfx of the guest draw theirs. */
+GsDraw overlay(float x0, float x1, bool adds) {
+    GsTarget t = make_target();
+    t.zmsk = true;
+    GsPixelState s = plain();
+    s.zte = s.abe = true;
+    s.ztst = 1;
+    s.ab_a = kCs, s.ab_b = adds ? kZero : kCd, s.ab_c = kAs, s.ab_d = kCd;
+    GsDraw d = sprite(t, x0, 100, x1, 140, s, 127, 127, 127, 64);
+    const std::vector<uint32_t> texels(16 * 16, 0xFFFFFFFFu);
+    d.texture = texture_of(register_texture(16, 16, texels), 16, 16);
+    for (GsVertex &v : d.vertices) {
+        v.uv = true;
+        v.z = UINT32_MAX;
+    }
+    d.vertices[1].s = d.vertices[1].t = 16;
+    return d;
+}
+
+/** The glow of a lamp keeps its middle where the guest projected the lamp and joins no element of
+ *  the HUD, while a HUD icon of the same depth state is placed. */
+void flat_lamp_glows_stay() {
+    fresh();
+    const GsDraw far = world(make_target());
+    // Glows left and right of the middle, and an icon of the HUD that touches the left one.
+    const std::vector<GsDraw> lit{far, overlay(60, 100, true), overlay(540, 580, true),
+                                  overlay(20, 60, false)};
+    for (const bool corners : {true, false}) {
+        const auto half = field_at(kHalf, corners, lit);
+        CHECK(at_columns(half, 70, 90) == 1 && at_columns(half, 550, 570) == 1);
+        CHECK(at_columns(half, corners ? 10.0f : 170.0f, corners ? 30.0f : 190.0f) == 1);
+        const auto wide = field_at(kWide, corners, lit);
+        CHECK(at_columns(wide, 65, 95) == 1 && at_columns(wide, 545, 575) == 1);
+        CHECK(at_columns(wide, corners ? 15.0f : 95.0f, corners ? 45.0f : 125.0f) == 1);
+    }
+    // The safe zone moves the icon alone, and a 4 by 3 picture leaves all of them.
+    const auto inset = field_at(kBase, true, lit, 10.0f);
+    CHECK(at_columns(inset, 60, 100) == 1 && at_columns(inset, 540, 580) == 1);
+    CHECK(at_columns(inset, 84, 124) == 1);
+    const auto same = field_at(kBase, true, lit);
+    CHECK(at_columns(same, 60, 100) == 1 && at_columns(same, 20, 60) == 1);
+}
+
+/** With no world behind it a sprite that adds its color is part of a menu, as the flares of the
+ *  logo are, and goes into the box of the menu. */
+void flat_menu_flares_follow() {
+    fresh();
+    const auto menu = field_at(kHalf, true, {overlay(60, 100, true)});
+    CHECK(at_columns(menu, 190, 210) == 1);
+}
+
 /** A damage flash: a fan of flat triangles around the middle that spills past both sides. */
 std::vector<GsDraw> flash(const GsTarget &t) {
     constexpr std::array<std::pair<float, float>, 8> rim{{{800, 224},
@@ -1530,6 +1582,8 @@ int test_main(CaseGroup &cases) {
     cases.run("flat_menu_pillarbox", flat_menu_pillarbox);
     cases.run("flat_scissor_follows", flat_scissor_follows);
     cases.run("flat_weapon_faces_stay", flat_weapon_faces_stay);
+    cases.run("flat_lamp_glows_stay", flat_lamp_glows_stay);
+    cases.run("flat_menu_flares_follow", flat_menu_flares_follow);
     cases.run("flat_hud_through_flash", flat_hud_through_flash);
     cases.run_heavy("steady_fields", steady_fields);
     cases.run_heavy("steady_world", steady_world);
