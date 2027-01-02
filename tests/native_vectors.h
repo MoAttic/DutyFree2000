@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "dfs_check.h"
+#include "g_promote.h"
 #include "native_table.h"
 #include "ps2_runtime.h"
 #include <bit>
@@ -9,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
 #include <string_view>
 #include <vector>
 
@@ -59,6 +61,13 @@ struct NativeVectors {
         };
     }
     unsigned calls = 0;
+    /** Made up functions that stand over native ones while a vector runs, by their address. */
+    std::map<uint32_t, game_native_fn> fakes;
+    /** Stands a made up function over a native one. A write to the function table cannot, since the
+     *  native handler of a promoted function takes its place. */
+    void fake(uint32_t address, game_native_fn body) {
+        fakes[address] = body;
+    }
     void word(unsigned p, uint32_t x) {
         std::memcpy(&ram[p], &x, 4);
     }
@@ -102,12 +111,24 @@ struct NativeVectors {
             setenv("TS_NATIVE_PROMOTE", native ? "1" : "0", 1);
             assert(game_register_native_promotions(v.name));
             assert(bool(game_promote_lookup(target)) == native);
+            // The next registration refuses a slot that a fake still holds, so each one comes off
+            // again after the run.
+            std::map<uint32_t, game_native_fn> covered;
+            for (const auto &[address, body] : fakes) {
+                const bool stood = game_promote_wrap(address, body, &covered[address]);
+                assert(stood && covered[address]);
+            }
             auto ctx = start;
             runtime.rdram = mem.data();
             assert(runtime.dispatchGuestBranch(mem.data(), &ctx,
                                                {target | 0x80000000, 0, 0,
                                                 PS2Runtime::GuestBranchKind::DirectCall,
                                                 "native vectors"}));
+            for (const auto &[address, handler] : covered) {
+                game_native_fn body = nullptr;
+                const bool restored = game_promote_wrap(address, handler, &body);
+                assert(restored);
+            }
             assert(ctx.pc == 0x1234);
             for (int reg : {16, 17, 18, 19, 20, 21, 22, 23, 28, 29, 30, 31})
                 assert(!std::memcmp(&ctx.r[reg], &start.r[reg], 8));

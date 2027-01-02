@@ -47,7 +47,7 @@ void answer(R5900Context *c, uint32_t value) {
     c->pc = getRegU32(c, 31);
 }
 
-/** The guest code of the file functions, over the one file. */
+/** Stands in for the file functions, over the one file. */
 void file_body(uint8_t *ram, R5900Context *c, PS2Runtime *) {
     const GuestSymbols &at = *game_symbols();
     if (c->pc == at.fileGetMem) {
@@ -109,13 +109,15 @@ struct Sound : NativeVectors {
     /** The unit as the program has it after the boot, on a level of its own. */
     void boot(uint32_t level) {
         const GuestSymbols &to = at();
-        game_set_body_runner(file_body);
-        attach(to.preloadAddFile, [](uint8_t *, R5900Context *c, PS2Runtime *) {
+        for (const uint32_t file : {to.fileGetMem, to.fileSize, to.fileLoadTo}) {
+            fake(file, file_body);
+        }
+        fake(to.preloadAddFile, [](uint8_t *, R5900Context *c, PS2Runtime *) {
             g_files.preloads.push_back(getRegU32(c, 4));
             answer(c, 0);
         });
-        attach(to.preloadGetFile,
-               [](uint8_t *, R5900Context *c, PS2Runtime *) { answer(c, kPreload); });
+        fake(to.preloadGetFile,
+             [](uint8_t *, R5900Context *c, PS2Runtime *) { answer(c, kPreload); });
         g_files = {};
         for (uint32_t i = 0; i < kSounds; ++i) {
             flags(i, kGun);

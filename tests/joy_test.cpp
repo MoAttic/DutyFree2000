@@ -33,11 +33,10 @@ struct JoyVectors : NativeVectors {
     const GuestSymbols &at;
 
     explicit JoyVectors(unsigned i) : NativeVectors(i), at(kGuestSymbols[i]) {
-        g_ps2RecompiledFunctionTable[(at.soundStart - g_ps2RecompiledFunctionTableBase) / 4] =
-            [](uint8_t *, R5900Context *ctx, PS2Runtime *) {
-                g_sounds.push_back(getRegU32(ctx, 4));
-                ctx->pc = getRegU32(ctx, 31);
-            };
+        fake(at.soundStart, [](uint8_t *, R5900Context *ctx, PS2Runtime *) {
+            g_sounds.push_back(getRegU32(ctx, 4));
+            ctx->pc = getRegU32(ctx, 31);
+        });
         game_set_rumble([](unsigned player, uint8_t small, uint8_t large) {
             g_motors.push_back({player, small, large});
         });
