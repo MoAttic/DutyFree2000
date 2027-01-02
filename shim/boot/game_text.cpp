@@ -38,6 +38,11 @@ std::string path_of(std::string_view language) {
     return std::string(installer::kTextFolder) + "/" + std::string(language) + ".json";
 }
 
+/** How an error names one text of a file. */
+std::string text_name(const std::string &file, const std::string &key) {
+    return file + " text " + key;
+}
+
 /** The Latin-1 text of the program from the UTF-8 text of a file, which the parser has checked. */
 std::string latin1(const json &value, const std::string &name) {
     if (!value.is_string()) {
@@ -71,8 +76,8 @@ std::optional<json> file_texts(const std::optional<PackLayers> &pack, const ModS
         return std::nullopt;
     }
     json file = json::parse(bytes->begin(), bytes->end(), nullptr, false);
-    if (!file.is_object() || file.size() != 2 || !file.contains("strings") ||
-        file.value("language", json()) != language) {
+    const bool two_keys = file.is_object() && file.size() == 2 && file.contains("strings");
+    if (!two_keys || file.value("language", json()) != language) {
         throw std::runtime_error(path + " must hold only \"language\": \"" + std::string(language) +
                                  "\" and \"strings\"");
     }
@@ -95,7 +100,7 @@ class Memory {
             const uint32_t entry = at.address + static_cast<uint32_t>(i) * kPointerBytes;
             uint32_t old = 0;
             std::memcpy(&old, bytes(entry, kPointerBytes), sizeof old);
-            const std::string value = latin1(texts[i], name + " text " + std::to_string(i));
+            const std::string value = latin1(texts[i], text_name(name, std::to_string(i)));
             if (value == text_at(old)) {
                 continue;
             }
@@ -121,12 +126,12 @@ class Memory {
             if (!texts.contains(key)) {
                 throw std::runtime_error(name + " lacks the text " + key);
             }
-            const std::string value = latin1(texts[key], name + " text " + key);
+            const std::string value = latin1(texts[key], text_name(name, key));
             if (value == old) {
                 continue;
             }
             if (value.size() > old.size()) {
-                throw std::runtime_error(name + " text " + key + " may have at most " +
+                throw std::runtime_error(text_name(name, key) + " may have at most " +
                                          std::to_string(old.size()) + " characters");
             }
             uint8_t *to = bytes(address, old.size());
