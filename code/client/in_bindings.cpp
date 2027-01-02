@@ -35,12 +35,13 @@ struct CodeLabel {
 };
 
 /** The labels of the codes that have a fixed name. */
-constexpr std::array<CodeLabel, 23> kCodeLabels = {{{0, "Empty"},
+constexpr std::array<CodeLabel, 24> kCodeLabels = {{{0, "Empty"},
                                                     {Enter, "Enter"},
                                                     {Esc, "Esc"},
                                                     {Backspace, "Backspace"},
                                                     {Tab, "Tab"},
                                                     {Space, "Space"},
+                                                    {Grave, "`"},
                                                     {Right, "Right"},
                                                     {Left, "Left"},
                                                     {Down, "Down"},

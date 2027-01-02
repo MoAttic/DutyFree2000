@@ -65,6 +65,7 @@ class OptionsStore : public OptionsSettings {
     std::string take_saved_lighting(TsOptions &next, const TsOptions &defaults);
     void open_audio();
     void reset_audio_cvars();
+    void bind_console();
     std::string save_audio(std::string error);
 
     std::shared_ptr<dfs::Engine> engine_;

@@ -90,6 +90,8 @@ struct TsOptions : InputOptions {
     int diag_checkpoint_limit{}, diag_native_promote{};
     /** Shows the Developer tab. */
     int diag_developer{};
+    /** The scancode of the key that opens and closes the console, zero for none. */
+    int console_key = binding::Grave;
     /** The seed of the run in decimal digits, 0 for a new one each time. */
     std::string rng_seed = "0";
     std::string diag_capture_dir, diag_gs_log, diag_call_trace, diag_audio_dump;
@@ -225,8 +227,9 @@ class OptionsMenu : public PointerMenu {
     bool capturing() const {
         return capture_;
     }
+    /** The scheme whose inputs the waiting capture takes. The console key is a keyboard one. */
     int binding_scheme() const {
-        return scheme_;
+        return console_capture_ ? 0 : scheme_;
     }
     void capture(int code);
     void devices(std::vector<std::string> devices) {
@@ -277,6 +280,8 @@ class OptionsMenu : public PointerMenu {
     void step_back();
     void step_rows(OptionsKey key);
     void bind(int code);
+    void bind_console(int code);
+    void add_console_rows(std::vector<Row> &rows, const TsOptions &options);
     void answer(bool yes);
     void ask(OptionsBox box);
     void enter(Page child);
@@ -305,6 +310,8 @@ class OptionsMenu : public PointerMenu {
     OptionsSettings &store_;
     OptionsPlatform platform_;
     bool open_ = false, capture_ = false;
+    /** Whether the waiting capture is for the console key. */
+    bool console_capture_ = false;
     OptionsContext context_ = OptionsContext::Unavailable;
     OptionsBox box_ = OptionsBox::None;
     size_t answer_ = 0;

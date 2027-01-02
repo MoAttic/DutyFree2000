@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "audio_fake.h"
 #include "client/in_bindings.h"
+#include "client/in_events.h"
 #include "client/in_public.h"
 #include "client/snd_public.h"
 #include "fakes/fake_disk.h"
@@ -828,6 +829,117 @@ static void cursor_row() {
     }
 }
 
+/** How many input events the quiet game heard. */
+static int g_heard = 0;
+
+/** A game module that only counts the input events the console leaves to it. */
+static const MoTechGameModApi &quiet_game() {
+    static const MoTechGameModApi api = [] {
+        MoTechGameModApi out{};
+        out.table = MOTECH_TABLE_HEADER(MoTechGameModApi);
+        out.init = [](void *, const MoTechHost *) -> int { return MOTECH_OK; };
+        out.shutdown = [](void *) {};
+        out.tick = [](void *, double) {};
+        out.render = [](void *, double) {};
+        out.on_input = [](void *, const MoTechInputEvent *) { ++g_heard; };
+        out.reseed = [](void *, uint64_t) {};
+        out.state = [](void *, MoTechStateSet *) -> int { return MOTECH_OK; };
+        out.on_event = [](void *, const MoTechTickEvent *) {};
+        return out;
+    }();
+    return api;
+}
+
+/** A booted engine over a settings folder, with the options store and a keyboard. */
+struct ConsoleRig {
+    HostInput input;
+    std::shared_ptr<dfs::Engine> engine;
+    std::unique_ptr<OptionsStore> store;
+
+    explicit ConsoleRig(const fs::path &directory)
+        : engine(std::make_shared<dfs::Engine>(directory)) {
+        engine->add_plugin(MOTECH_PLUGIN_INPUT, "test.input", input.api());
+        engine->boot("test.game", quiet_game());
+        store = std::make_unique<OptionsStore>(engine, fake_audio());
+        assert(store->load().empty());
+    }
+    /** Presses and releases a key, and returns how many of the two events the game heard. */
+    int press(int scancode) {
+        g_heard = 0;
+        input.key(scancode, true);
+        input.key(scancode, false);
+        engine->pump_input();
+        assert(engine->step());
+        return g_heard;
+    }
+    void bind(int scancode) {
+        TsOptions next = store->effective();
+        next.console_key = scancode;
+        assert(store->request(next).empty());
+    }
+};
+
+/** The bound key opens and closes the MoTech console once a renderer draws it, and persists. */
+static void console_key_toggles(const fs::path &directory) {
+    const auto file = directory / "config.cfg";
+    {
+        ConsoleRig rig(directory);
+        assert(rig.store->effective().console_key == binding::Grave);
+        // Nothing draws the console yet, so the key belongs to the game.
+        assert(rig.press(binding::Grave) == 2 && !rig.engine->console_open());
+        rig.engine->register_console_renderer();
+        assert(rig.press(binding::Grave) == 0 && rig.engine->console_open());
+        assert(rig.press(binding::Grave) == 0 && !rig.engine->console_open());
+        rig.bind(binding::Tab);
+        assert(saved_text(file).find("seta bind_key_console \"43\"") != std::string::npos);
+        assert(rig.press(binding::Grave) == 2 && !rig.engine->console_open());
+        assert(!rig.engine->exec("seta bind_key_console 512"));
+        assert(rig.store->effective().console_key == binding::Tab);
+    }
+    {
+        ConsoleRig rig(directory);
+        assert(rig.store->effective().console_key == binding::Tab);
+        rig.engine->register_console_renderer();
+        assert(rig.press(binding::Tab) == 0 && rig.engine->console_open());
+        // Unbinding closes the console, which no key could close otherwise.
+        rig.bind(0);
+        assert(!rig.engine->console_open());
+        assert(rig.press(binding::Tab) == 2 && rig.press(binding::Grave) == 2);
+        assert(rig.press(binding::Space) == 2 && !rig.engine->console_open());
+    }
+    ConsoleRig rig(directory);
+    assert(rig.store->effective().console_key == 0);
+}
+
+/** The Buttons page changes, clears and resets the console key. */
+static void console_key_rows() {
+    Fake settings;
+    OptionsMenu menu(settings);
+    menu.open(OptionsContext::Main);
+    visit(menu, 2, 8);
+    assert(menu.page() == Page::Buttons);
+    assert(menu.rows()[6].label == "Console key" && menu.rows()[6].value == "`");
+    // The console key is a keyboard one under either scheme.
+    menu.focus(0);
+    menu.step(OptionsKey::Right);
+    enter(menu, 6);
+    assert(menu.capturing() && menu.binding_scheme() == 0);
+    assert(menu.rows()[6].value == "Press a key" && menu.rows()[3].value != "Press an input");
+    menu.capture(binding::Tab);
+    assert(settings.value.console_key == binding::Tab && menu.rows()[6].value == "Tab");
+    assert(menu.binding_scheme() == 1);
+    enter(menu, 6);
+    menu.capture(binding::mouse + 1);
+    assert(settings.value.console_key == binding::Tab);
+    assert(menu.error() == "Only a keyboard key opens the console");
+    enter(menu, 7);
+    assert(settings.value.console_key == 0 && menu.rows()[6].value == "Empty");
+    menu.focus(0);
+    menu.step(OptionsKey::Right);
+    enter(menu, 5);
+    assert(settings.value.console_key == binding::Grave);
+}
+
 int main() {
     use_fake_art();
     const fs::path root = "/options";
@@ -845,6 +957,8 @@ int main() {
     assert(binding::tuning(defaults).stick_invert_y);
     saved_look_choices(root / "look");
     saved_gyro(root / "gyro");
+    console_key_toggles(root / "console");
+    console_key_rows();
     fancy_settings(root / "fancy");
     saved_lighting(root / "lit");
     int applied = 0, restored = 0;

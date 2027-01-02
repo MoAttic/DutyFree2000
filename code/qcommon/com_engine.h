@@ -6,6 +6,7 @@
 #include <deque>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 
 namespace dfs {
@@ -55,6 +56,15 @@ class Engine {
     }
     /** Boots the game module, which seeds every random sequence. Throws when MoTech refuses it. */
     void boot(const char *name, const MoTechGameModApi &game);
+    /** Selects the key that opens and closes the console, or none. */
+    void bind_console_key(std::optional<MoTechInputSource> key);
+    /** Says that a renderer draws the console. Without one the console key stays off and goes to
+     * the game, since a console that nobody sees would swallow every input. */
+    void register_console_renderer();
+    /** True while the console is open. */
+    bool console_open() const {
+        return motech_console_is_open(motech_engine_console(engine_));
+    }
     /** Hands every pending event of the Input plugin to the console binds, and the rest to the game
      *  at the top of the next tick. Call it between two ticks, since the engine drops what arrives
      *  inside one. Throws before the boot. */
@@ -79,11 +89,14 @@ class Engine {
         Accepts accepts;
     };
     static bool validate(void *user, const char *value);
+    void apply_console_key();
     void add_plugin(MoTechPluginKind kind, const char *name, const void *api, uint32_t size);
 
     sys::HostFs files_;
     MoTechEngine *engine_;
     std::deque<Declared> declared_;
     bool refused_ = false;
+    std::optional<MoTechInputSource> console_key_;
+    bool console_drawn_ = false;
 };
 } // namespace dfs

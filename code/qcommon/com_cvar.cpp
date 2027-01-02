@@ -12,6 +12,8 @@ namespace dfs {
 namespace {
 /** Seconds in one nanosecond. */
 constexpr double kSecondsPerNs = 1e-9;
+/** A console toggle source that no device sends. */
+constexpr MoTechInputSource kNoConsoleKey{MOTECH_DEVICE_TOUCH, MOTECH_INPUT_BUTTON, UINT32_MAX};
 
 /** Reads the host monotonic clock in seconds. */
 double clock_seconds(void *) {
@@ -29,9 +31,8 @@ MoTechEngine *create_engine(const MoTechFs *files) {
     if (engine == nullptr) {
         throw std::runtime_error("Cannot create the engine");
     }
-    // The game draws no console, so no control of a player may open one and swallow the input.
-    motech_console_set_toggle_source(motech_engine_console(engine),
-                                     {MOTECH_DEVICE_TOUCH, MOTECH_INPUT_BUTTON, UINT32_MAX});
+    // MoTech starts with the backtick, which stays off until a key and a renderer are there.
+    motech_console_set_toggle_source(motech_engine_console(engine), kNoConsoleKey);
     return engine;
 }
 } // namespace
@@ -41,6 +42,26 @@ Engine::Engine(std::filesystem::path config_dir)
 
 Engine::~Engine() {
     motech_engine_destroy(engine_);
+}
+
+void Engine::bind_console_key(std::optional<MoTechInputSource> key) {
+    console_key_ = key;
+    apply_console_key();
+}
+
+void Engine::register_console_renderer() {
+    console_drawn_ = true;
+    apply_console_key();
+}
+
+/** Gives the console its toggle. A console that no key can close is closed here. */
+void Engine::apply_console_key() {
+    MoTechConsole *console = motech_engine_console(engine_);
+    const bool on = console_drawn_ && console_key_.has_value();
+    motech_console_set_toggle_source(console, on ? *console_key_ : kNoConsoleKey);
+    if (!on) {
+        motech_console_set_open(console, false);
+    }
 }
 
 /** Asks the rule of a declared cvar and remembers a refusal, which the console only prints. */

@@ -232,6 +232,20 @@ Slot binding_slot(size_t scheme, size_t action) {
             }};
 }
 
+/** Describes the key of the console as a keyboard scancode, zero for none. */
+Slot console_key_slot() {
+    return {"bind_key_console",
+            [](const TsOptions &options) { return std::to_string(options.console_key); },
+            [](TsOptions &options, const char *text) {
+                std::array<int, 1> number{};
+                if (!split(text, number, 0, binding::mouse - 1)) {
+                    return false;
+                }
+                options.console_key = number[0];
+                return true;
+            }};
+}
+
 /** Builds the slot of every option. */
 std::vector<Slot> build_slots() {
     std::vector<Slot> all;
@@ -265,6 +279,7 @@ std::vector<Slot> build_slots() {
             all.push_back(binding_slot(scheme, action));
         }
     }
+    all.push_back(console_key_slot());
     return all;
 }
 
@@ -317,6 +332,7 @@ OptionsStore::OptionsStore(std::shared_ptr<dfs::Engine> engine, const AudioHost 
         });
     }
     effective_ = snapshot(*engine_);
+    bind_console();
     g_auto_lookahead = effective_.auto_lookahead != 0;
     open_audio();
     engine_->observe(changed, this);
@@ -414,6 +430,12 @@ bool OptionsStore::publish(const TsOptions &options) {
     });
 }
 
+/** Gives the engine the console key in force. */
+void OptionsStore::bind_console() {
+    const int key = effective_.console_key;
+    engine_->bind_console_key(key == 0 ? std::nullopt : std::optional(binding::source_of(key)));
+}
+
 /** Applies options to the host, and restores the old state when the host refuses them. */
 std::string OptionsStore::apply(const TsOptions &next) {
     if (!apply_) {
@@ -438,6 +460,7 @@ std::string OptionsStore::commit(const TsOptions &next) {
         return kCannotSave;
     }
     effective_ = next;
+    bind_console();
     g_auto_lookahead = effective_.auto_lookahead != 0;
     return {};
 }
@@ -503,6 +526,7 @@ std::string OptionsStore::load(const TsOptions &defaults) {
     } else {
         effective_ = next;
     }
+    bind_console();
     g_auto_lookahead = effective_.auto_lookahead != 0;
     return refusal.empty() ? unlit : refusal;
 }

@@ -672,6 +672,7 @@ void OptionsMenu::reset_enhanced() {
     defaults.plugged = current.plugged;
     defaults.automatic = current.automatic;
     defaults.bindings = current.bindings;
+    defaults.console_key = current.console_key;
     change(defaults);
     if (auto error = store_.reset_audio(); !error.empty()) {
         error_ = std::move(error);
@@ -799,14 +800,32 @@ void OptionsMenu::add_binding_rows(std::vector<Row> &rows, const TsOptions &opti
     add(rows, "Slot", std::to_string(slot_ + 1), [this](int) { slot_ = 1 - slot_; }, {true, true});
     const auto value =
         binding_text(options.bindings[ix(scheme_)][ix(action_)][ix(slot_)], scheme_, action_);
-    add(rows, "Change binding", capture_ ? "Press an input" : value,
-        [this](int) { capture_ = true; });
+    add(rows, "Change binding", capture_ && !console_capture_ ? "Press an input" : value,
+        [this](int) {
+            capture_ = true;
+            console_capture_ = false;
+        });
     add(rows, "Clear binding", "", [this](int) { bind(0); });
     add(rows, "Reset bindings", "", [this](int) {
         auto next = store_.effective();
         next.bindings[ix(scheme_)] = TsOptions{}.bindings[ix(scheme_)];
+        if (scheme_ == 0) {
+            next.console_key = TsOptions{}.console_key;
+        }
         change(next);
     });
+    add_console_rows(rows, options);
+}
+
+/** Appends the rows that change or clear the key of the console. */
+void OptionsMenu::add_console_rows(std::vector<Row> &rows, const TsOptions &options) {
+    const std::string value =
+        options.console_key == 0 ? "Empty" : binding::name(options.console_key);
+    add(rows, "Console key", capture_ && console_capture_ ? "Press a key" : value, [this](int) {
+        capture_ = true;
+        console_capture_ = true;
+    });
+    add(rows, "Clear console key", "", [this](int) { bind_console(0); });
 }
 
 /** Builds the rows of the current page from the options in force. */
@@ -920,13 +939,28 @@ void OptionsMenu::bind(int code) {
     change(next);
 }
 
+/** Stores the key of the console, zero for none. A mouse button is refused. */
+void OptionsMenu::bind_console(int code) {
+    if (code >= binding::mouse) {
+        error_ = "Only a keyboard key opens the console";
+        return;
+    }
+    auto next = store_.effective();
+    next.console_key = code;
+    change(next);
+}
+
 /** Stores the pressed input in the selected binding slot while a capture is waiting. */
 void OptionsMenu::capture(int code) {
     if (!capture_) {
         return;
     }
     capture_ = false;
-    bind(code);
+    if (std::exchange(console_capture_, false)) {
+        bind_console(code);
+    } else {
+        bind(code);
+    }
     sound(error_.empty() ? MenuCue::Change : MenuCue::Back);
 }
 
