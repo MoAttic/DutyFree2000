@@ -313,6 +313,28 @@ void the_gl_output_is_the_window_at_every_turn() {
     }
     sys::set_screen_turns(0);
 }
+
+/** A quarter turn in Windowed mode keeps the landscape window, so the upright picture is portrait
+ *  and the smoke of a menu fills it to both edges of the window. */
+void a_quarter_turn_keeps_the_landscape_window() {
+    for (const uint32_t turns : {1U, 3U}) {
+        sys::set_screen_turns(turns);
+        CHECK(sys::set_mode({960, 540}, 0, false).empty());
+        CHECK(g_sdl.width == 960 && g_sdl.height == 540);
+        const sys::Size upright = sys::presenter().output();
+        CHECK(upright.w == 1080 && upright.h == 1920);
+        const auto device = sys::make_video_device(window());
+        sys::Presentation placement;
+        placement.turns = turns;
+        placement.backdrop = sys::Backdrop::Around;
+        g_gpu.clear();
+        device->show({}, upright, placement, nullptr);
+        CHECK(g_gpu.shows().size() == 1);
+        const MoTechGpuRect dest = g_gpu.shows().back().show.dest;
+        CHECK(dest.x == 0 && dest.y == 0 && dest.width == upright.w && dest.height == upright.h);
+    }
+    sys::set_screen_turns(0);
+}
 } // namespace
 
 int main() {
@@ -321,6 +343,7 @@ int main() {
     the_window_falls_back_to_es_and_hands_the_context_over();
     display_modes_are_applied_and_restored();
     the_gl_output_is_the_window_at_every_turn();
+    a_quarter_turn_keeps_the_landscape_window();
     // SDL drops the window properties before it unloads GL, which ends the presenter thread.
     g_sdl.cleanup(nullptr, g_sdl.cleanup_value);
     return test_finish();

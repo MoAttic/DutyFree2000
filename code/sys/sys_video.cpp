@@ -292,11 +292,11 @@ bool set_vsync(bool enabled) {
     return done;
 }
 
-/** Applies a size and fullscreen mode, windowed first so the resize takes. */
+/** Applies a size and fullscreen mode, windowed first so the resize takes. The window keeps its
+ *  shape at every turn of the picture, which is turned inside it. */
 std::string set_mode(Size size, int display_mode, bool exact) {
     if (!shimmy_video_fullscreen(g_win, false, nullptr) ||
-        !shimmy_video_resize(g_win, turned_size(size, screen_turns()).w,
-                             turned_size(size, screen_turns()).h)) {
+        !shimmy_video_resize(g_win, size.w, size.h)) {
         return "Cannot change display mode";
     }
     SDL_DisplayMode closest{};
