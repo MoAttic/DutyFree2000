@@ -57,7 +57,10 @@ bool Tree::validate_entry(const Item &item, ClusterSet &seen, std::vector<Item> 
     if (!space.follow(word(e + kEntryClusterOffset), count, seen, chains[item.entry])) {
         return false;
     }
-    return !dir || (check_dots(item) && queue_children(item.entry, length, pending));
+    if (!dir) {
+        return true;
+    }
+    return check_dots(item) && queue_children(item.entry, length, pending);
 }
 
 bool Tree::load() {
