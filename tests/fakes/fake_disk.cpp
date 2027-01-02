@@ -19,7 +19,12 @@ namespace fs = std::filesystem;
 namespace {
 /** The name a path has in the maps: no dot, no doubled and no closing slash. */
 std::string key(const fs::path &path) {
-    std::string name = path.lexically_normal().generic_string();
+    std::string name = path.generic_string();
+    // Normalising allocates once per component, which the address sanitizer makes slow, and the
+    // pack lookups ask for tens of thousands of names. Only a name that could change pays for it.
+    if (name.starts_with('.') || name.find("/.") != name.npos || name.find("//") != name.npos) {
+        name = path.lexically_normal().generic_string();
+    }
     while (name.size() > 1 && name.back() == '/') {
         name.pop_back();
     }
