@@ -215,9 +215,7 @@ struct TargetRec {
     uint64_t version = 0; /**< Grows with every write, so a copy knows it went stale. */
     std::optional<uint32_t> depth_base; /**< The ZBUF base a depth testing draw named. */
     int depth_psm = kPsmZ32;
-    uint64_t depth_tick = 0; /**< When the depth was last written, to find the latest target. */
-    /** The color target that holds the depth as values, made when the guest first reads it. */
-    uint32_t depth_view = MOTECH_GPU_NO_NAME;
+    uint64_t depth_tick = 0;  /**< When the depth was last written, to find the latest target. */
     uint64_t world_until = 0; /**< Holds world draws for the displays before this one. */
     Recording recording;      /**< Kept only while meshes that can turn are drawn. */
 };
@@ -263,12 +261,6 @@ struct CopyRec {
     sys::Size size{0, 0};
     uint64_t version = 0;
     bool fresh = false;
-};
-
-/** The objects that bring a scaled depth view down to one pixel per GS pixel. */
-struct DepthProbe {
-    uint32_t texture = MOTECH_GPU_NO_NAME, target = MOTECH_GPU_NO_NAME;
-    sys::Size from{0, 0}, size{0, 0};
 };
 
 /** The columns and rows a 2D draw covers, in target pixels. */
@@ -573,8 +565,9 @@ class Bridge {
     std::array<CachedPlan, kPlanCacheSize> plans_{};
     size_t next_plan_ = 0;
     uint64_t depth_clock_ = 0;
-    DepthProbe probe_;
-    std::vector<MoTechGpuDraw> depth_draws_; /**< Room for the draws of one depth pass. */
+    /** The color target that shows a depth plane to the guest, one pixel for each GS pixel. */
+    uint32_t depth_shown_ = MOTECH_GPU_NO_NAME;
+    sys::Size depth_size_{0, 0};
     std::array<KeptFrame, kKeptFrames> kept_{};
     std::array<RedrawTarget, 2> redrawn_{}; /**< Of the shown field and of the other one. */
     std::vector<MoTechGpuDraw> redraws_;    /**< Room for the draws of one pass drawn again. */
@@ -621,12 +614,8 @@ class Bridge {
     bool resolve_texture(const GsDraw &draw, MoTechGpuSampler &sampler, uint32_t &alpha);
     uint32_t copy_of(TargetRec &source, sys::Size region, float &uv_scale);
     TargetRec *owner(uint32_t bp, int &row_offset);
-    void record_depth_pass(const TargetRec &rec, std::optional<float> cleared);
-    void make_depth_view(TargetRec &rec);
-    void resize_depth_view(const TargetRec &rec, bool depth_lost);
     TargetRec *depth_owner(uint32_t bp);
-    uint32_t probe_of(const TargetRec &rec, sys::Rect rect);
-    void drop_depth_objects();
+    void show_depth(const TargetRec &rec);
     NativeSamplers samplers_of(const MaterialDef &material);
     void native_quads(TargetRec &rec, const NativeJob &job, const NativeDraw &draw);
     void native_mesh(TargetRec &rec, const NativeJob &job, const MeshSource &source,

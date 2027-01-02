@@ -117,6 +117,9 @@ void note_targets(std::map<uint32_t, Target> &targets, const GpuList &list) {
         case MOTECH_GPU_UPLOAD_TARGET:
             note_write(targets, c.as.upload.name);
             break;
+        case MOTECH_GPU_SHOW_DEPTH:
+            note_write(targets, c.as.depth.color);
+            break;
         default:
             break;
         }
@@ -130,10 +133,21 @@ bool joins(const MoTechGpuDraw &call, uint32_t end, const MoTechGpuDraw &next) {
     return listed && next.first_vertex == end && gpu_same_pipeline(call.pipeline, next.pipeline);
 }
 
-/** Adds the passes of a replayed list to the totals, with the calls the GL backend makes. */
+/** The vertices of the strip that covers a target or the output. */
+constexpr uint64_t kStripVertices = 4;
+
+/** Adds the passes of a replayed list to the totals, with the calls the GL backend makes. Showing a
+ *  depth plane is a pass of one strip. */
 void count_list(GpuQueue &q, const GpuList &list) {
     const MoTechGpuPipeline *last = nullptr;
     for (const MoTechGpuCommand &c : list.commands()) {
+        if (c.kind == MOTECH_GPU_SHOW_DEPTH) {
+            q.passes.fetch_add(1, std::memory_order_relaxed);
+            q.draw_calls.fetch_add(1, std::memory_order_relaxed);
+            q.vertices.fetch_add(kStripVertices, std::memory_order_relaxed);
+            q.state_changes.fetch_add(1, std::memory_order_relaxed);
+            last = nullptr;
+        }
         if (c.kind != MOTECH_GPU_PASS) {
             continue;
         }
@@ -159,7 +173,7 @@ void count_list(GpuQueue &q, const GpuList &list) {
 
 /** Adds the calls of one show: the display strip and one call for each overlay run. */
 void count_show(GpuQueue &q, const MoTechGpuShow &show) {
-    constexpr uint64_t kStripVertices = 4, kQuadVertices = 6;
+    constexpr uint64_t kQuadVertices = 6;
     const bool strip = show.target != MOTECH_GPU_NO_NAME;
     uint64_t vertices = strip ? kStripVertices : 0;
     for (size_t i = 0; i < show.overlay_count; ++i) {
@@ -329,6 +343,11 @@ void GpuList::upload_target(uint32_t name, Rect rect, Size grid, std::span<const
 /** Records a copy on the GPU. */
 void GpuList::copy_target(uint32_t target, uint32_t texture, Rect rect) {
     add(MOTECH_GPU_COPY_TARGET).as.copy = {target, texture, gpu_rect(rect)};
+}
+
+/** Records the show of a depth plane. */
+void GpuList::show_depth(uint32_t color, uint32_t depth, Rect rect) {
+    add(MOTECH_GPU_SHOW_DEPTH).as.depth = {color, depth, gpu_rect(rect)};
 }
 
 /** Records a pass and keeps its draws. */

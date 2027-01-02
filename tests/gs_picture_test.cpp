@@ -537,19 +537,19 @@ bool holds(const std::vector<uint16_t> &read, sys::Rect at, uint32_t value) {
     return true;
 }
 
-/** Arms the depth view: the first read of a Z buffer answers nearest everywhere, so nothing shines
- *  through a wall whose depth is not known yet. */
-void arm_depth() {
+/** Starts a Z buffer with one wall in it. The first read already gives its depth. */
+void start_depth() {
     fresh({0, 0, 0});
     clear_depth(0);
     gs_gpu_draw(solid({0, 0, 16, 16}, 1000));
-    CHECK(holds(depths(), {0, 0, kWide, kHigh}, 0xFFFF));
+    const std::vector<uint16_t> read = depths();
+    CHECK(holds(read, {0, 0, 16, 16}, 1000) && holds(read, {16, 0, kWide - 16, kHigh}, 0));
 }
 
 /** The guest reads back the depth of the walls, which is what hides a glow behind one. */
 void depth_reads(sys::Scale scale) {
     gs_gpu_set_scale(scale);
-    arm_depth();
+    start_depth();
     const sys::Rect all{0, 0, kWide, kHigh}, left{0, 0, 32, kHigh}, right{32, 0, 32, kHigh};
     // A wall on the left, then a farther one over all of it, which shows on the right only.
     clear_depth(0);
@@ -597,7 +597,7 @@ void depth_reads(sys::Scale scale) {
 
 /** A native mesh stores 1 - z / w, and the read gives it at each pixel center under perspective. */
 void depth_of_mesh() {
-    arm_depth();
+    start_depth();
     clear_depth(0);
     // w is z + 1, so the left edge sits at depth 1/2 and the right edge at depth 1/4.
     const Vertex corners[] = {{-2, -2, 1}, {4, -4, 3}, {-2, 2, 1},
@@ -624,14 +624,14 @@ void depth_of_mesh() {
 
 /** What is no depth read of a live Z buffer is left alone or counted. */
 void depth_refusals() {
-    arm_depth();
+    start_depth();
     CHECK(gs_gpu_depth_needed(kZ16, 0x100, 1, {0, 0, 8, 8}).empty());
     CHECK(gs_gpu_counters().unsupported_alias == 0);
     CHECK(gs_gpu_depth_needed(kZ16, kZBase, 2, {0, 0, 8, 8}).empty());
     CHECK(gs_gpu_depth_needed(0x30, kZBase, 1, {0, 0, 8, 8}).empty());
     CHECK(gs_gpu_depth_needed(kZ16, kZBase, 1, {0, 0, 8, 64}).empty());
     CHECK(gs_gpu_counters().unsupported_alias == 3);
-    // A new scale starts the depth of the targets over, and the view with it.
+    // A new scale starts the depth of the targets over.
     clear_depth(900);
     CHECK(holds(depths(), {0, 0, kWide, kHigh}, 900));
     gs_gpu_set_scale({2, 1});

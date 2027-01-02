@@ -193,13 +193,8 @@ void Bridge::flush_pass() {
         place_flat_draws();
         keep_pass(pass);
         coalesce(pass_.draws, pass_.vertices, room_);
-        const TargetRec *rec = named(pass_.target);
-        const bool viewed = rec && rec->depth_view != MOTECH_GPU_NO_NAME;
         place_vertices(pass_.vertices, list_);
         list_.pass(pass, room_.draws);
-        if (viewed) {
-            record_depth_pass(*rec, pass_.depth);
-        }
         ++counters.passes;
     }
     pass_.target = MOTECH_GPU_NO_NAME;
@@ -460,7 +455,6 @@ void Bridge::grow(TargetRec &rec, int rows) {
         list_.create_target(rec.name, rec.size, true);
     } else {
         list_.resize_target(rec.name, rec.size);
-        resize_depth_view(rec, false);
     }
 }
 
@@ -565,7 +559,6 @@ void Bridge::stretch(TargetRec &rec, sys::Size before) {
     const MoTechGpuDraw corners{pipeline, list_.add_vertices(vertices_), count};
     list_.pass(pass, {&corners, 1});
     list_.destroy_texture(old);
-    resize_depth_view(rec, true);
     ++rec.version;
 }
 
@@ -1063,9 +1056,6 @@ void Bridge::reset() {
     }
     copies_.clear();
     for (const auto &entry : targets_) {
-        if (entry.second.depth_view != MOTECH_GPU_NO_NAME) {
-            list_.destroy_target(entry.second.depth_view);
-        }
         const uint32_t name = entry.second.name;
         if (name == shown_[0] || name == shown_[1]) {
             // A field named this target and may still wait for the host to show it, so the target
@@ -1084,7 +1074,10 @@ void Bridge::reset() {
     }
     pending_.clear();
     world_.reset();
-    drop_depth_objects();
+    if (depth_shown_ != MOTECH_GPU_NO_NAME) {
+        list_.destroy_target(depth_shown_);
+        depth_shown_ = MOTECH_GPU_NO_NAME;
+    }
     flush_list();
     counters = {};
     plans_ = {};

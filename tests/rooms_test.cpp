@@ -6,6 +6,7 @@
 #include "fakes/soft_gpu.h"
 #include "renderer/r_gs_gpu.h"
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 
 using namespace dfs;
@@ -201,7 +202,6 @@ void no_room_vertex_is_streamed_after_the_load() {
         RoomWorld world;
         CHECK(build_room_world(level, mode, world).empty());
         g_streamed = g_meshes_made = 0;
-        bool viewed = false; // the first read of a depth buffer only makes its view
         for (const float share : {1.0f, 0.5f, 0.25f}) {
             const RoomScale room{kRoom, {share, share, share}, {share, share, share, share}};
             const uint64_t id = submit_room(world, frame_of({room}), kRoom, kOpaquePass);
@@ -209,10 +209,34 @@ void no_room_vertex_is_streamed_after_the_load() {
             gs_gpu_native_draw(id, target(), {});
             CHECK(red_at(kWide / 2) > 0);
             const auto depth = gs_gpu_depth_needed(kZ16, kDepthBase, 1, kMiddle);
-            CHECK(depth.size() == 1 && (!viewed || std::abs(int(depth[0]) - kMiddleDepth) <= 2));
-            viewed = true;
+            CHECK(depth.size() == 1 && std::abs(int(depth[0]) - kMiddleDepth) <= 2);
         }
         CHECK(g_streamed == 0 && g_meshes_made == 1);
+    }
+}
+
+/** A frame draws each room once, also when the guest reads its depth. The read adds one pass of one
+ *  draw with four vertices, for one room and for many, and streams no vertex of a room. */
+void a_depth_read_draws_no_room_again() {
+    constexpr uint64_t kRoomVertices = 6, kShownVertices = 4;
+    CHECK(show({.baked = false}, kAuthentic.mode) == 1);
+    const uint64_t room = next_draw_id() - 1;
+    (void)gs_gpu_depth_needed(kZ16, kDepthBase, 1, kMiddle);
+    for (const uint64_t rooms : {1, 16, 200}) {
+        g_streamed = 0;
+        const sys::GpuCounters before = sys::gpu_counters();
+        for (uint64_t i = 0; i < rooms; ++i) {
+            gs_gpu_native_draw(room, target(), {});
+        }
+        const auto depth = gs_gpu_depth_needed(kZ16, kDepthBase, 1, kMiddle);
+        const sys::GpuCounters after = sys::gpu_counters();
+        CHECK(depth.size() == 1 && std::abs(int(depth[0]) - kMiddleDepth) <= 2);
+        const uint64_t draws = after.draw_calls - before.draw_calls;
+        const uint64_t vertices = after.vertices - before.vertices;
+        std::printf("%d rooms and a depth read: %d passes, %d draws, %d vertices\n", int(rooms),
+                    int(after.passes - before.passes), int(draws), int(vertices));
+        CHECK(after.passes - before.passes == 2 && draws == rooms + 1);
+        CHECK(vertices == rooms * kRoomVertices + kShownVertices && g_streamed == 0);
     }
 }
 
@@ -298,9 +322,6 @@ void painted_alpha_thins_a_blended_surface() {
 void depth_is_that_of_the_guest() {
     const MoTechLightSceneLight lights[] = {{sun(1.0f), 0}};
     CHECK(show({.lights = lights, .baked = false}, kDynamic.mode) == 1);
-    // The first read of a depth buffer only makes its view, so the room is drawn once more.
-    (void)gs_gpu_depth_needed(kZ16, kDepthBase, 1, kMiddle);
-    gs_gpu_native_draw(next_draw_id() - 1, target(), {});
     const auto depth = gs_gpu_depth_needed(kZ16, kDepthBase, 1, kMiddle);
     CHECK(depth.size() == 1 && std::abs(int(depth[0]) - kMiddleDepth) <= 2);
 }
@@ -452,6 +473,7 @@ int main() {
     live_light_is_added_whole();
     authentic_tints_a_room_as_the_game_does();
     no_room_vertex_is_streamed_after_the_load();
+    a_depth_read_draws_no_room_again();
     a_painted_shadow_keeps_its_corners();
     a_half_shaded_surface_is_not_washed_out();
     dynamic_draws_the_painted_light();

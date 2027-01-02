@@ -358,15 +358,11 @@ void depth_reaches_the_guest() {
         return pixels;
     };
     field();
-    // The first read makes the view and answers nearest everywhere.
-    const std::vector<uint16_t> first = read_back();
-    CHECK(first.front() == 0xFFFF && first.back() == 0xFFFF);
-    field();
-    const std::vector<uint16_t> second = read_back();
+    const std::vector<uint16_t> read = read_back(); // the first one already gives the depth
     size_t wrong = 0;
     for (int y = 0; y < kRead; ++y) {
         for (int x = 0; x < kRead; ++x) {
-            wrong += second[size_t(y * kRead + x)] != (x < kHalfRead ? 1234 : 500) ? 1u : 0u;
+            wrong += read[size_t(y * kRead + x)] != (x < kHalfRead ? 1234 : 500) ? 1u : 0u;
         }
     }
     CHECK(wrong == 0);

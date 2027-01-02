@@ -52,6 +52,9 @@ class GpuList {
     void upload_target(uint32_t name, Rect rect, Size grid, std::span<const uint32_t> pixels);
     /** Copies a rectangle of a target to the top left of a texture. */
     void copy_target(uint32_t target, uint32_t texture, Rect rect);
+    /** Fills a color target with a rectangle of the depth plane of another one, stretched over
+     *  it, as motech_gpu_depth_color gives the colors. */
+    void show_depth(uint32_t color, uint32_t depth, Rect rect);
     /** Makes a static mesh of a triangle list. The list copies the vertices and the indices. */
     void create_mesh(uint32_t name, std::span<const MoTechGpuVertex> vertices,
                      std::span<const uint32_t> indices);
