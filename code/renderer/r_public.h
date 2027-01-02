@@ -153,9 +153,8 @@ struct RoomColor {
     float scale[kRoomColorChannels];
     std::array<float, kRoomColorChannels + 1> painted; /**< As RoomScale has it. */
 };
-/** Starts a tick of the guest and says whether the host draws the rooms of the level in play. The
- *  host draws no fog, so Authentic leaves the rooms of a fogged level to the game. */
-bool rooms_take(bool fogged);
+/** Starts a tick of the guest and says whether the host draws the rooms of the level in play. */
+bool rooms_take();
 /** Takes the camera, as MeshDraw takes it, and the room colors of the view drawn next. */
 void rooms_view(const float (&view_projection)[sys::kMatrixFloats],
                 std::span<const RoomColor> colors);

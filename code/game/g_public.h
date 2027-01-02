@@ -108,11 +108,10 @@ struct GameRoomShot {
  * changes.
  */
 struct GameRoomHooks {
-    /** Says whether the host draws the rooms of the level in play. fogged tells that the disc turns
-     *  the fog of the GS on for a surface of these rooms. The guest then leaves its room
+    /** Says whether the host draws the rooms of the level in play. The guest then leaves its room
      *  geometry out. It still visits every room, which switches the lamps of the room on and draws
      *  their glow, and draws everything that stands in it. */
-    bool (*takes_rooms)(bool fogged) = nullptr;
+    bool (*takes_rooms)() = nullptr;
     /** Hears each view whose rooms the host takes, before the guest draws it. */
     void (*view)(const GameRoomShot &shot) = nullptr;
     /** Names the native draw of one pass of a room of the view last heard, zero for none. The guest

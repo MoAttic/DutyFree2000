@@ -752,8 +752,7 @@ sys::NativeInput render_frame(Session &s, const sys::GpuDisplay &display, sys::S
     const bool gameplay = in_gameplay(s);
     auto placement = presentation(options);
     // The support screen lies on the clouds alone, so the title of the guest does not show.
-    placement.backdrop =
-        support ? sys::Backdrop::Alone : backdrop_for(s, shown, gameplay, output);
+    placement.backdrop = support ? sys::Backdrop::Alone : backdrop_for(s, shown, gameplay, output);
     if (placement.backdrop != sys::Backdrop::None) {
         // A wallpaper page brings the phase of the guest. A menu without one has none, so the
         // waves run on the host clock at the speed of the front end.
@@ -912,7 +911,7 @@ void open_headless_options(Session &s) {
 }
 } // namespace
 
-bool rooms_take(bool fogged) {
+bool rooms_take() {
     Session &s = session();
     // Lighting is read here first, so a headless run opens its options no later than this.
     if (!s.store && headless()) {
@@ -927,10 +926,8 @@ bool rooms_take(bool fogged) {
     const auto &options = s.store->effective();
     std::string why;
     // With no level in play there are no rooms to take, and the path only releases its old draws.
-    const bool left = fogged && options.lighting_mode == MOTECH_LIGHT_BACKEND_AUTHENTIC;
-    const bool taken =
-        s.rooms.take({options.lighting_mode, options.shadows != 0},
-                     left ? std::nullopt : site->level, light_files(site->folder), why);
+    const bool taken = s.rooms.take({options.lighting_mode, options.shadows != 0}, site->level,
+                                    light_files(site->folder), why);
     if (!why.empty() && s.engine) {
         const std::string told = why + ". The game draws its own rooms.";
         s.engine->print(told);

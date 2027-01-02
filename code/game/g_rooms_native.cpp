@@ -14,7 +14,6 @@
 #include "g_public.h"
 #include <array>
 #include <cmath>
-#include <optional>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -32,21 +31,11 @@ constexpr uint32_t kPropObject = 32;
 /** The bytes of a part, and where it keeps the geometry of its opaque and its translucent pass. */
 constexpr uint32_t kPartBytes = 80, kOpaqueOffset = 8, kTranslucentOffset = 12;
 constexpr std::array<uint32_t, 2> kPartGeometry{kOpaqueOffset, kTranslucentOffset};
-/** Where a part keeps the record of the streams of its opaque pass, and the bytes of a record. Its
- *  first word is the address of the strips. */
-constexpr uint32_t kPartStreams = 20, kStreamsBytes = 24;
 /** The most parts of a room. The level export refuses a room of more. */
 constexpr uint32_t kMaxRoomParts = 1024;
 /** A chunk record of a geometry list, and where it keeps its format. A negative format ends the
  *  list, and format 2 is environment mapped. */
 constexpr uint32_t kChunkBytes = 24, kChunkFormat = 20, kReflectiveFormat = 2;
-/** Where a chunk keeps its first strip and the count of them. */
-constexpr uint32_t kChunkFirstStrip = 4, kChunkStrips = 8;
-/** A strip starts with the GIF tag that the VU1 kicks. Its first word marks the last strip, and its
- *  second word holds the fog bit of PRIM. */
-constexpr uint32_t kStripBytes = 16, kStripEnd = 0x8000, kStripFog = 0x00100000;
-/** The most strips of a chunk. The level export refuses a chunk of more. */
-constexpr uint32_t kMaxStrips = 4096;
 /** The most chunks of one list. */
 constexpr uint32_t kMaxChunks = 4096;
 /** The draw list takes its memory in whole quadwords. */
@@ -83,12 +72,6 @@ bool g_view_heard;
 /** Whether the host draws the rooms of the views whose draw lists were last built. The camera hook
  *  reads it, so one decision covers both halves of a tick. */
 bool g_rooms_taken;
-/** The level whose strips were last read for fog: its number, its room table and its rooms. */
-struct FogSeen {
-    uint32_t level = 0, table = 0, count = 0;
-    bool fogged = false;
-};
-std::optional<FogSeen> g_fog_seen;
 /** The mark of the world of the view being drawn, zero outside of it. */
 uint64_t g_world;
 
@@ -133,7 +116,6 @@ void native_clip(const float *combined, float (&out)[kGameMatrixCells]) {
 void game_set_room_hooks(const GameRoomHooks &hooks) {
     g_room_hooks = hooks;
     g_rooms_taken = false;
-    g_fog_seen.reset();
     g_world = 0;
 }
 
@@ -148,78 +130,9 @@ uint32_t Call::roomModel(uint32_t room) {
     return model;
 }
 
-/** Says whether a strip of a chunk turns fog on. */
-bool Call::chunkFogged(uint32_t chunk, uint32_t packets) {
-    const uint32_t strips = word(chunk + kChunkStrips);
-    if (strips > kMaxStrips) {
-        throw std::runtime_error("The guest holds a chunk of too many strips");
-    }
-    const uint32_t first = packets + word(chunk + kChunkFirstStrip) * kStripBytes;
-    for (uint32_t strip = 0; strip < strips; ++strip) {
-        const uint32_t tag = first + strip * kStripBytes;
-        if (word(tag + kWordBytes) & kStripFog) {
-            return true;
-        }
-        if (word(tag) & kStripEnd) {
-            break;
-        }
-    }
-    return false;
-}
-
-/** Says whether a geometry list turns fog on. An environment mapped chunk does not count, since the
- *  guest draws it in any case. */
-bool Call::listFogged(uint32_t list, uint32_t packets) {
-    for (uint32_t i = 0; list && sword(list + i * kChunkBytes + kChunkFormat) >= 0; ++i) {
-        if (i == kMaxChunks) {
-            throw std::runtime_error("The guest holds a geometry list without an end");
-        }
-        const uint32_t chunk = list + i * kChunkBytes;
-        if (word(chunk + kChunkFormat) != kReflectiveFormat && chunkFogged(chunk, packets)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/** Says whether a surface of a room turns fog on. */
-bool Call::roomFogged(uint32_t room) {
-    const uint32_t model = roomModel(room);
-    const uint32_t parts = model ? word(model) : 0;
-    for (uint32_t i = 0; i < parts; ++i) {
-        const uint32_t part = model - (i + 1) * kPartBytes;
-        for (uint32_t pass = 0; pass < kPartGeometry.size(); ++pass) {
-            const uint32_t packets = word(part + kPartStreams + pass * kStreamsBytes);
-            if (listFogged(word(part + kPartGeometry[pass]), packets)) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
-/** Says whether a surface of the level in play turns fog on. The strips are read once for a level,
- *  since the guest never changes them. */
-bool Call::levelFogged() {
-    const int32_t count = sword(globals.bgNumRooms);
-    const uint32_t table = word(globals.roomprops);
-    if (!table || count <= 0 || count > kMaxShotRooms) {
-        return false;
-    }
-    FogSeen now{word(globals.level), table, static_cast<uint32_t>(count)};
-    const bool same_level = g_fog_seen && g_fog_seen->level == now.level;
-    if (!same_level || g_fog_seen->table != table || g_fog_seen->count != now.count) {
-        for (uint32_t room = 1; !now.fogged && room <= now.count; ++room) {
-            now.fogged = roomFogged(room);
-        }
-        g_fog_seen = now;
-    }
-    return g_fog_seen->fogged;
-}
-
 /** Asks once for each tick who draws the rooms, before the guest builds its draw lists. */
 void Call::propGfxRoomPreproc() {
-    g_rooms_taken = g_room_hooks.takes_rooms && g_room_hooks.takes_rooms(levelFogged());
+    g_rooms_taken = g_room_hooks.takes_rooms && g_room_hooks.takes_rooms();
     runBody();
 }
 

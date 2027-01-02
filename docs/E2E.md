@@ -42,7 +42,7 @@ This needs your own disc and a window, so no test runs it.
 - In a level that lacks a file, and in the main menu, the choice keeps Authentic and says why on the help line.
 - A level without the files that is entered with Baked or Dynamic on draws its own rooms and says why once in the console.
 - Turning Shadows on is refused, since no character shadow is drawn yet.
-- In Baked and Dynamic the picture has no fog on the host's rooms. A level whose disc turns fog on for a room surface keeps its own rooms in Authentic, with their fog.
+- The host's rooms have no fog in Authentic, Baked and Dynamic, as in the game. None of the 128970 room strips in the 27 level files of each edition has the fog bit of its GIF tag (PRIM.FGE) set, and no write of FOGCOL was found on the disc. That was read from the files. Watch in a live match that no code of the game sets PRIM.FGE for a room or writes FOGCOL.
 - In a level with its light scene and textures, the host draws the rooms of Authentic too. They look as the game draws them, also where the light of a room pulses, flickers or goes out.
 
 ## Models, levels and animations as glb files

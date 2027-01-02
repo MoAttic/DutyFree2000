@@ -10,8 +10,8 @@
  *  under the ambient light and the live lights, and adds the albedo times the lightmap over it.
  *  Dynamic draws the live lights over the painted light. Authentic draws the albedo under the
  *  painted light alone and tints a room as the game does. An environment mapped surface is left
- *  out, since the game goes on drawing it itself. No character shadow is cast and no fog is drawn,
- *  so rooms_take leaves the Authentic rooms of a fogged level to the game. */
+ *  out, since the game goes on drawing it itself. No character shadow is cast. No fog
+ *  is drawn, since no room of the disc has any. */
 #pragma once
 #include "r_lighting.h"
 #include "r_native.h"

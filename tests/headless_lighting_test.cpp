@@ -51,9 +51,9 @@ void a_headless_run_draws(const Choice &choice) {
     configure(host);
     use_engine(std::make_shared<dfs::Engine>("/user"));
 
-    CHECK(!rooms_take(false)); // no level yet
+    CHECK(!rooms_take()); // no level yet
     g_level = kLevel;
-    CHECK(rooms_take(false));
+    CHECK(rooms_take());
     constexpr float kIdentity[] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     rooms_view(kIdentity, {});
     const uint64_t id = rooms_draw(kRoom, kOpaquePass);
@@ -62,11 +62,9 @@ void a_headless_run_draws(const Choice &choice) {
     const uint64_t still = world_rests();
     CHECK((id & kDrawNameBit) && (still & kDrawNameBit) && still != id);
     CHECK(draw(still) && draw(still)->kind == DrawKind::Mark);
-    // The host draws no fog, so the game keeps the rooms that Authentic shows with fog.
-    CHECK(rooms_take(true) == (choice.mode != MOTECH_LIGHT_BACKEND_AUTHENTIC));
     // Every machine of a match holds the same guest memory, so nothing is named there.
     g_networked = true;
-    CHECK(!rooms_take(false) && world_rests() == 0);
+    CHECK(!rooms_take() && world_rests() == 0);
 }
 } // namespace
 
