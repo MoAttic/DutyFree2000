@@ -57,7 +57,7 @@ struct Saves : NativeVectors {
             ++g_asked.cheats;
             answer(c, 0);
         });
-        attach(at().soundStart, [](uint8_t *, R5900Context *c, PS2Runtime *) {
+        fake(at().soundStart, [](uint8_t *, R5900Context *c, PS2Runtime *) {
             g_asked.sounds.push_back(getRegU32(c, 4));
             answer(c, 0);
         });
