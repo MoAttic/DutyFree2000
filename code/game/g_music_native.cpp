@@ -17,6 +17,8 @@ constexpr int kHalfWordBits = 16;
 constexpr int kMusicVolumeScale = 0x3fff;
 constexpr int kMusicVolumeShiftBits = 4;
 constexpr int32_t kVolumeStep = 256;
+/** What the sound log calls a change of the music. */
+constexpr const char *kChanged = "music";
 /** The number in the name of the file of tune 0. */
 constexpr uint32_t kFirstTuneFile = 1000;
 
@@ -28,20 +30,20 @@ void open_tune(GuestCall &c, uint32_t tune) {
     const std::string name = "cdrom0:\\MUSIC\\" + std::to_string(tune + kFirstTuneFile) + ".MSC;1";
     sound_track(name.c_str());
     c.slot(c.globals.musicopened) = 1;
-    sound_changed("music");
+    sound_changed(kChanged);
 }
 
 /** Plays or pauses the track. */
 void play_track(GuestCall &c, bool playing) {
     sound_play(playing);
     c.slot(c.globals.musicstate) = playing ? kMusicPlaying : kMusicPaused;
-    sound_changed("music");
+    sound_changed(kChanged);
 }
 
 /** Plays both sides of the music at one level. */
 void level_track(uint32_t level) {
     if (sound_volume((level << kHalfWordBits) | level)) {
-        sound_changed("music");
+        sound_changed(kChanged);
     }
 }
 
@@ -65,7 +67,7 @@ void MusicUnit::musicClose() {
     if (opened) {
         opened = 0;
         sound_track("");
-        sound_changed("music");
+        sound_changed(kChanged);
     }
     slot(globals.tunenum) = 0;
 }
@@ -100,7 +102,7 @@ void MusicUnit::musicStopClose() {
     if (sound_stream_playing()) {
         sound_track("");
         slot(globals.musicstate) = kMusicStopped;
-        sound_changed("music");
+        sound_changed(kChanged);
     }
     slot(globals.musicopened) = 0;
     slot(globals.tunenum) = 0;
@@ -126,7 +128,7 @@ void MusicUnit::musicSetFrontEndVolume() {
 /** Stops the track at the boot. */
 void MusicUnit::musicMake() {
     sound_track(nullptr);
-    sound_changed("music");
+    sound_changed(kChanged);
 }
 
 /** Starts the tune of the level from its beginning. */

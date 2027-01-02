@@ -37,7 +37,7 @@ struct SoundEntry {
     uint32_t data;
     int32_t size;
 };
-/** One loop. */
+/** One sound that plays on and on, with the place that it follows when it has one. */
 struct LoopSound {
     uint32_t entry, placed;
     MoTechVec3 place;
@@ -56,8 +56,10 @@ struct PreloadedFile {
     int32_t size;
 };
 constexpr size_t kSoundEntryBytes = 36, kLoopBytes = 24, kDelayBytes = 32, kPreloadedBytes = 24;
-static_assert(sizeof(SoundEntry) == kSoundEntryBytes && sizeof(LoopSound) == kLoopBytes &&
-              sizeof(DelaySound) == kDelayBytes && sizeof(PreloadedFile) == kPreloadedBytes);
+static_assert(sizeof(SoundEntry) == kSoundEntryBytes);
+static_assert(sizeof(LoopSound) == kLoopBytes);
+static_assert(sizeof(DelaySound) == kDelayBytes);
+static_assert(sizeof(PreloadedFile) == kPreloadedBytes);
 
 /** The rows and slots of the tables. */
 constexpr uint32_t kSounds = 1215, kDelays = 10, kLoops = 6, kPlayedLimit = 100;
@@ -721,8 +723,8 @@ void SoundUnit::soundPreload() {
     if (level == kLoadingLevel) {
         return;
     }
-    const bool menu =
-        (level >= kFirstMenuLevel && level <= kLastMenuLevel) || level == kExtraMenuLevel;
+    const bool usual_menu = level >= kFirstMenuLevel && level <= kLastMenuLevel;
+    const bool menu = usual_menu || level == kExtraMenuLevel;
     for (SoundEntry &entry : sound_table(*this)) {
         if (menu ? (entry.flags & kFlagFront) != 0 : level_needs(entry, level)) {
             bring_in(*this, entry);
