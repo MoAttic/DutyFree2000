@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "g_guest.h"
+#include <cstddef>
 #include <optional>
 #include <span>
 
@@ -25,7 +26,11 @@ struct PackEntry {
     int32_t inflated; /**< The compressed size, or zero for a stored file. */
 };
 
-static_assert(sizeof(PackFile) == 24 && sizeof(PackEntry) == 60, "pack layouts");
+/** The bytes of the two records as the disc and the guest lay them out. */
+constexpr size_t kPackFileBytes = 24;
+constexpr size_t kPackEntryBytes = 60;
+static_assert(sizeof(PackFile) == kPackFileBytes, "pack layout");
+static_assert(sizeof(PackEntry) == kPackEntryBytes, "entry layout");
 
 /** The native functions of file/file.c. */
 struct FileUnit : GuestCall {

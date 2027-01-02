@@ -200,7 +200,8 @@ void fill_pack(GuestCall &c, PackFile &pack, const GameDiscPlace &place, uint32_
 /** Opens a pack of the disc and registers its directory for lookups by name. */
 void load_pack(GuestCall &c, const std::string &path, int level, uint32_t pool) {
     const GuestSymbols &g = c.globals;
-    if ((!level || pool == kEternalPool) && c.word(g.numlevelpackfiles)) {
+    const bool permanent = !level || pool == kEternalPool;
+    if (permanent && c.word(g.numlevelpackfiles)) {
         c.guestCall(g.exit, static_cast<uint32_t>(-1));
         return;
     }
@@ -209,7 +210,8 @@ void load_pack(GuestCall &c, const std::string &path, int level, uint32_t pool) 
     found[0] = place.sector;
     found[1] = place.size;
     const bool full = c.sword(g.numpackfiles) >= kPackSlots;
-    if (full || (level && static_cast<int32_t>(place.size) <= 0)) {
+    const bool empty = level && static_cast<int32_t>(place.size) <= 0;
+    if (full || empty) {
         return;
     }
     uint32_t mem = 0;

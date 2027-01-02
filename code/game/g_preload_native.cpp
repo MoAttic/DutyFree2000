@@ -30,12 +30,17 @@ struct Pass2 {
     uint32_t options, slot, next;
 };
 
-static_assert(sizeof(Preload) == 24 && sizeof(Pass2) == 16, "preload layouts");
+constexpr size_t kPreloadBytes = 24;
+constexpr size_t kPass2Bytes = 16;
+static_assert(sizeof(Preload) == kPreloadBytes, "preload layout");
+static_assert(sizeof(Pass2) == kPass2Bytes, "second pass layout");
 
+/** The queued load at a guest address. */
 Preload &entry(const GuestCall &c, uint32_t at) {
     return *c.memory<Preload>(at);
 }
 
+/** The second pass load at a guest address. */
 Pass2 &pass2(const GuestCall &c, uint32_t at) {
     return *c.memory<Pass2>(at);
 }
@@ -152,38 +157,47 @@ void PreloadUnit::preloadReset() {
     slot(globals.preloadpass2head) = 0;
 }
 
+/** Links an entry into the load list. */
 void PreloadUnit::preloadInsert() {
     insert(*this, arg(0));
 }
 
+/** Queues a file load. */
 void PreloadUnit::preloadAddFile() {
     add(*this, kFile, arg(0), arg(1));
 }
 
+/** Queues an object file load. */
 void PreloadUnit::preloadAddOb() {
     add(*this, kObject, arg(0), arg(1));
 }
 
+/** Queues a texture load by file name. */
 void PreloadUnit::preloadAddTexName() {
     add(*this, kTextureName, arg(0), arg(1));
 }
 
+/** Queues a texture load by number. */
 void PreloadUnit::preloadAddTexNum() {
     add(*this, kTextureNumber, arg(0), arg(1));
 }
 
+/** Finds a queued file load by name. */
 void PreloadUnit::preloadGetFile() {
     result(find(*this, kFile, arg(0)));
 }
 
+/** Finds a queued object load by name. */
 void PreloadUnit::preloadGetOb() {
     result(find(*this, kObject, arg(0)));
 }
 
+/** Finds a queued texture load by name. */
 void PreloadUnit::preloadGetTexName() {
     result(find(*this, kTextureName, arg(0)));
 }
 
+/** Finds a queued texture load by number. */
 void PreloadUnit::preloadGetTexNum() {
     result(find(*this, kTextureNumber, arg(0)));
 }
@@ -214,6 +228,7 @@ void PreloadUnit::preloadExec() {
     }
 }
 
+/** Links a load into the list of the second pass. */
 void PreloadUnit::preloadPass2Insert() {
     insert_pass2(*this, arg(0));
 }
