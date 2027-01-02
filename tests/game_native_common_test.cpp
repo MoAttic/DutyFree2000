@@ -418,7 +418,7 @@ struct Common : NativeVectors {
     void links() {
         // The tick polls the controllers, and starts with the first port. In a program without
         // button codes the scan for them finds one that asks for no button, and plays its sound.
-        attach(at.soundStart, hear);
+        fake(at.soundStart, hear);
         word(at.joy_justdisconnected, 1);
         word(at.mtappollcount, 0);
         call(at.ilinkTick);
