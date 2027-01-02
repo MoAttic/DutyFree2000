@@ -519,9 +519,11 @@ foreach(name IN ITEMS backdrop gpu_queue gpu_sizes_rates gs_picture display_extr
   target_compile_options(${name}_test PRIVATE -UNDEBUG)
   target_link_libraries(${name}_test PRIVATE dfs_renderer dfs_sys)
   if(name STREQUAL "backdrop")
-    # The pictures of the backdrop take most of the CPU budget, so its cases run as two unit tests.
+    # The pictures of the backdrop take most of the CPU budget, so its cases run as two unit tests, and the
+    # four turns of its window as two more.
     foreach(index RANGE 1)
       add_test(NAME ${name}_${index} COMMAND ${name}_test ${index} 2)
+      add_test(NAME ${name}_heavy_${index} COMMAND ${name}_test ${index} 2 heavy)
     endforeach()
   else()
     add_test(NAME ${name} COMMAND ${name}_test)
