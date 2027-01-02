@@ -49,6 +49,7 @@ struct EglHost::Impl {
     EGLSurface surface = EGL_NO_SURFACE;
     ANativeWindow *window = nullptr;
     bool swapped = true;
+    uint64_t drawn_ns = 0;
 };
 
 /** Brings up EGL, makes the stand in current and opens the GL library. */
@@ -131,9 +132,17 @@ Size EglHost::output() const {
 /** Swaps the window surface and remembers when the surface was lost. */
 void EglHost::swap() {
     Impl &e = *impl_;
+    const auto finish = reinterpret_cast<void (*)()>(find_function(nullptr, "glFinish"));
+    finish();
+    e.drawn_ns = monotonic_ns();
     e.swapped = e.surface == EGL_NO_SURFACE || eglSwapBuffers(e.display, e.surface);
     // Waits for the GPU, which keeps the driver from queuing swaps ahead of the screen.
-    reinterpret_cast<void (*)()>(find_function(nullptr, "glFinish"))();
+    finish();
+}
+
+/** Reads the time of the last swap. */
+uint64_t EglHost::drawn_ns() const {
+    return impl_->drawn_ns;
 }
 
 /** Fails fast when the last swap lost its surface. */

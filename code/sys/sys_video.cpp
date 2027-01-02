@@ -143,11 +143,18 @@ class SdlPresenter final : public Presenter {
                         const OverlayFrame *overlay) override {
         const uint64_t start = monotonic_ns();
         const Size out = drawable_size();
+        const uint32_t refresh_mhz = display_refresh_mhz();
+        const bool waits = g_vsync.load(std::memory_order_acquire) && refresh_mhz != 0;
+        g_presenter->pace(waits ? cap_period_ns(refresh_mhz) : 0);
         g_presenter->submit(display, out, placement, overlay);
         last_present_ns_ = monotonic_ns() - start;
         NativeInput input;
         input.output = out;
         return input;
+    }
+    /** Waits on the presenter thread, which knows when its next swap is due. */
+    uint64_t await_turn(uint64_t until_ns) override {
+        return g_presenter->await_turn(until_ns);
     }
     /** Reads the drawable size of the window, zero before it opens. */
     Size output() const override {

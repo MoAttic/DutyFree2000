@@ -15,9 +15,11 @@
 #include <android/native_window.h>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -211,6 +213,11 @@ uint64_t pending_seq = 0;
 bool presenter_started = false;
 /** The shows a new window size still asks for. The surface lock guards it. */
 ResizeRedraw redraw;
+/** When the presenter takes the next display and the guest makes an extra one. The surface lock
+ *  guards it. */
+PresentPacer pacer;
+/** Told after each take and each show. */
+std::condition_variable turn;
 /** The GPU time of the last present in nanoseconds, and whether the device had a timer. */
 std::atomic<uint64_t> gpu_ns{0};
 std::atomic<bool> gpu_timer{false};
@@ -250,20 +257,53 @@ void take_pending(PendingFrame &local) {
     pending.overlay.runs.clear();
 }
 
+/** What a look at the shared state found. The caller holds the surface lock. */
+struct Found {
+    bool fresh = false;            /**< A new display whose time has come. */
+    bool repeat = false;           /**< A new window size asks for the last display again. */
+    uint64_t lists = 0;            /**< The count of lists to stop the replay at. */
+    std::optional<uint64_t> due{}; /**< When the display that waits is to be taken. */
+};
+
+/** Looks for a display to show. Lists queued after a frame may clear what it shows, so they wait
+ *  until it is on screen. Without a frame the replay stops at the lists of now, since one can come
+ *  once the lock is open. */
+Found look_for_work(uint64_t now, uint64_t presented, uint64_t replayed,
+                    const PendingFrame &frame) {
+    Found found;
+    const bool visible = !must_wait();
+    found.repeat = visible && redraw.due(replayed);
+    if (visible && pending_seq != presented) {
+        found.due = pacer.take_at(now);
+        found.fresh = *found.due <= now;
+    }
+    if (found.repeat && !found.fresh) {
+        found.lists = frame.lists; // the targets of the last display stay as they are
+    } else {
+        found.lists = found.due ? pending.lists : gpu_enqueued();
+    }
+    return found;
+}
+
 /** Sleeps until lists are queued, the window changed, or a display can be shown. A new display
  * moves into frame. Without one, frame keeps the last, which a new window size shows again. */
 Work wait_for_work(const ANativeWindow *attached, uint64_t &presented, uint64_t replayed,
                    PendingFrame &frame) {
     std::unique_lock lock(surface_mutex);
-    ready.wait(lock, [&] {
-        if (gpu_pending() > 0 || surface != attached) {
-            return true;
+    Found found;
+    for (;;) {
+        const uint64_t now = monotonic_ns();
+        found = look_for_work(now, presented, replayed, frame);
+        const bool show = found.fresh || found.repeat;
+        if (show || surface != attached || found.lists > replayed) {
+            break;
         }
-        const bool unshown = pending_seq != presented;
-        const bool owed = redraw.due(replayed);
-        const bool wanted = unshown || owed;
-        return !must_wait() && wanted;
-    });
+        if (found.due) {
+            ready.wait_for(lock, std::chrono::nanoseconds(*found.due - now));
+        } else {
+            ready.wait(lock);
+        }
+    }
     Work work;
     work.window = surface;
     if (work.window) {
@@ -271,18 +311,16 @@ Work wait_for_work(const ANativeWindow *attached, uint64_t &presented, uint64_t 
         // reference until the work is done.
         ANativeWindow_acquire(work.window);
     }
-    const bool visible = !must_wait();
-    const bool fresh = visible && pending_seq != presented;
-    if (fresh) {
+    if (found.fresh) {
         take_pending(frame);
         presented = pending_seq;
     }
-    const bool repeat = visible && redraw.due(replayed);
-    work.show = fresh || repeat;
-    // Lists queued after a frame may clear what it shows, so they wait until it is on screen.
-    // Without a frame the replay stops at the lists of now, since one can come once the lock is
-    // open.
-    work.lists = work.show ? frame.lists : gpu_enqueued();
+    work.show = found.fresh || found.repeat;
+    work.lists = found.lists;
+    if (work.show) {
+        pacer.taken(monotonic_ns());
+        turn.notify_all();
+    }
     return work;
 }
 
@@ -302,7 +340,7 @@ void presenter_loop() {
         const Work work = wait_for_work(egl.window(), presented, replayed, frame);
         egl.attach(work.window);
         (void)gpu_service(device, work.lists);
-        replayed = work.lists;
+        replayed = std::max(replayed, work.lists);
         if (work.show && work.window) {
             const Size out = turned_size(egl.output(), frame.presentation.turns);
             backdrop.show(device, frame.display, out, frame.presentation,
@@ -312,7 +350,9 @@ void presenter_loop() {
             {
                 const std::lock_guard lock(surface_mutex);
                 redraw.shown(work.lists);
+                pacer.shown(egl.drawn_ns(), monotonic_ns());
             }
+            turn.notify_all();
             const auto time = gpu_time(device);
             gpu_timer.store(time.has_value(), std::memory_order_release);
             gpu_ns.store(time.value_or(0), std::memory_order_release);
@@ -337,6 +377,8 @@ void wait_until_visible(std::unique_lock<std::mutex> &lock) {
 /** Copies the display and overlay into the pending slot for the presenter thread. The caller holds
  *  the surface lock. */
 void store_pending(const GpuDisplay &display, Presentation placement, const OverlayFrame *overlay) {
+    pacer.set_period(display_refresh_mhz() != 0 ? cap_period_ns(display_refresh_mhz()) : 0);
+    pacer.handed_over(monotonic_ns());
     pending.display = display;
     pending.presentation = placement;
     pending.lists = gpu_enqueued();
@@ -373,6 +415,12 @@ class AndroidPresenter final : public Presenter {
         output_ = result.output;
         last_present_ns_ = monotonic_ns() - start;
         return result;
+    }
+    /** Waits for the presenter thread, which runs until the process ends. */
+    uint64_t await_turn(uint64_t until_ns) override {
+        constexpr bool kEnded = false;
+        std::unique_lock lock(surface_mutex);
+        return await_present_turn(pacer, lock, turn, kEnded, until_ns);
     }
     /** Reads the window size the last frame reported, zero before the first frame. */
     Size output() const override {

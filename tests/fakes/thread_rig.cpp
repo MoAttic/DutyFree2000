@@ -94,9 +94,10 @@ class RigDevice final : public sys::PresentDevice {
     const MoTechGpuApi &api() override {
         return g_display->api();
     }
-    void show(const sys::GpuDisplay &display, sys::Size output, sys::Presentation placement,
-              const sys::OverlayFrame *overlay) override {
+    uint64_t show(const sys::GpuDisplay &display, sys::Size output, sys::Presentation placement,
+                  const sys::OverlayFrame *overlay) override {
         g_display->show(display, output, placement, overlay);
+        return sys::monotonic_ns();
     }
     void finish() override {}
 };

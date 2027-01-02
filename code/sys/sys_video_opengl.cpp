@@ -82,9 +82,7 @@ class GlPresentDevice final : public PresentDevice {
             *width = size.w;
             *height = size.h;
         };
-        host.swap = [](void *self) {
-            SDL_GL_SwapWindow(static_cast<const GlPresentDevice *>(self)->window_);
-        };
+        host.swap = [](void *self) { static_cast<GlPresentDevice *>(self)->swap(); };
         gl_ = create_gl_device(host);
         finish_ = reinterpret_cast<decltype(&glFinish)>(SDL_GL_GetProcAddress("glFinish"));
         if (!finish_) {
@@ -104,11 +102,13 @@ class GlPresentDevice final : public PresentDevice {
         return *motech_gpu_gl_api(gl_.get());
     }
     /** Shows and swaps in an output of the size the frame came with. */
-    void show(const GpuDisplay &display, Size output, Presentation placement,
-              const OverlayFrame *overlay) override {
+    uint64_t show(const GpuDisplay &display, Size output, Presentation placement,
+                  const OverlayFrame *overlay) override {
         // The host tells MoTech the window on the glass, and MoTech turns it upright itself.
         output_ = turned_size(output, placement.turns);
+        drawn_ns_ = monotonic_ns();
         backdrop_.show(api(), display, output, placement, overlay);
+        return drawn_ns_;
     }
     /** Waits for the GPU, which keeps the driver from queuing swaps ahead of the screen. */
     void finish() override {
@@ -116,8 +116,16 @@ class GlPresentDevice final : public PresentDevice {
     }
 
   private:
+    /** Waits for the drawing, notes the time and swaps. */
+    void swap() {
+        finish_();
+        drawn_ns_ = monotonic_ns();
+        SDL_GL_SwapWindow(window_);
+    }
+
     SDL_Window *window_;
     Size output_{0, 0};
+    uint64_t drawn_ns_ = 0; /**< When the last swap began. */
     GlDevice gl_;
     decltype(&glFinish) finish_ = nullptr;
 };

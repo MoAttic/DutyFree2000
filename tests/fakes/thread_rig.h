@@ -91,6 +91,9 @@ class RigDisplay final : public sys::Presenter {
 
     sys::NativeInput present(const sys::GpuDisplay &display, sys::Presentation placement,
                              const sys::OverlayFrame *overlay) override;
+    uint64_t await_turn(uint64_t until_ns) override {
+        return thread_ ? thread_->await_turn(until_ns) : sys::monotonic_ns();
+    }
     sys::Size output() const override {
         return output_;
     }

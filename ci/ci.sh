@@ -94,9 +94,9 @@ configure_preset() {
 
 # Build the tests that start threads on the thread sanitizer and run them. A race fails its test. The audio path
 # test has an operator new of its own, which the sanitizer cannot link, so the race test covers that path.
-THREADED_TESTS='^(thread_parity|thread_race_.*|threads|audio_lifecycle|music|mixer_[0-9]+|gpu_queue|gs_queue|present)$'
+THREADED_TESTS='^(thread_parity|thread_race_.*|threads|audio_lifecycle|music|mixer_[0-9]+|gpu_queue|gs_queue|present|present_latency)$'
 THREADED_TARGETS=(thread_parity_test thread_race_test thread_bench threads_test audio_lifecycle_test music_test
-    mixer_test gpu_queue_test gs_queue_test present_test)
+    mixer_test gpu_queue_test gs_queue_test present_test present_latency_test)
 run_tsan() {
     cmake --build --preset tsan --parallel "$1" --target "${THREADED_TARGETS[@]}"
     TSAN_OPTIONS="halt_on_error=0:second_deadlock_stack=1:exitcode=66" \

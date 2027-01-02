@@ -31,6 +31,8 @@ class EglHost {
     /** Swaps the window surface, and does nothing for the stand in. The device calls it from C, so
      *  a lost surface is kept for require_shown and never thrown. */
     void swap();
+    /** When the drawing of the last swap was done. */
+    uint64_t drawn_ns() const;
     /** Fails fast when the last swap lost its surface. */
     void require_shown() const;
     /** The table a GL device needs from this host, which has to outlive the device. */

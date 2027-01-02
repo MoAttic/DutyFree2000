@@ -3,6 +3,7 @@
 #include "sys_public.h"
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <stdexcept>
 #include <string>
 #include <time.h>
@@ -177,6 +178,9 @@ int present_between(const IdleSchedule &plan, Cadence &cadence,
             break;
         }
         const uint64_t at = wait(next);
+        if (at >= plan.until_ns) {
+            break; // the presenter had no turn to give in this wait
+        }
         const uint64_t shown = cadence.time.picture(at, step_ns);
         const uint64_t done = draw(alpha_within(shown, plan.tick_start_ns, plan.tick_ns));
         ++count;
@@ -187,6 +191,131 @@ int present_between(const IdleSchedule &plan, Cadence &cadence,
         }
     }
     return count;
+}
+
+void RecentCosts::add(uint64_t ns) {
+    ns_[next_] = ns;
+    next_ = (next_ + 1) % ns_.size();
+    count_ = std::min(count_ + 1, ns_.size());
+}
+
+uint64_t RecentCosts::usual_longest() const {
+    auto sorted = ns_; // the unused places are zero and come last
+    const auto at = sorted.begin() + static_cast<std::ptrdiff_t>(count_ / kPaceHiccupShare);
+    std::nth_element(sorted.begin(), at, sorted.end(), std::greater<>{});
+    return *at;
+}
+
+uint64_t RecentCosts::shortest() const {
+    const auto end = ns_.begin() + static_cast<std::ptrdiff_t>(count_);
+    return count_ == 0 ? 0 : *std::min_element(ns_.begin(), end);
+}
+
+void PresentPacer::set_period(uint64_t period_ns) {
+    if (period_ns != period_ns_) {
+        const bool open = open_, showing = showing_;
+        *this = {};
+        period_ns_ = period_ns;
+        open_ = open;
+        showing_ = showing;
+    }
+}
+
+uint64_t PresentPacer::deadline_ns() const {
+    if (period_ns_ == 0 || refresh_ns_ == 0) {
+        return 0;
+    }
+    const uint64_t refresh = refresh_ns_ + period_ns_;
+    const uint64_t lead = work_.usual_longest() + margin_ns_;
+    return refresh > lead ? refresh - lead : 0;
+}
+
+uint64_t PresentPacer::take_at(uint64_t now_ns) {
+    const uint64_t deadline = deadline_ns();
+    if (deadline > now_ns) {
+        planned_ns_ = deadline;
+        return deadline;
+    }
+    return now_ns;
+}
+
+void PresentPacer::taken(uint64_t now_ns) {
+    // A late wake up is part of the cost, so the next take leaves room for it.
+    const bool timed = planned_ns_ != 0 && planned_ns_ <= now_ns;
+    started_ns_ = timed ? planned_ns_ : now_ns;
+    const uint64_t refresh = refresh_ns_ + period_ns_;
+    const bool ahead = refresh_ns_ != 0 && refresh > now_ns;
+    aim_ns_ = ahead ? refresh : 0;
+    planned_ns_ = 0;
+    showing_ = open_ = true;
+}
+
+void PresentPacer::learn(uint64_t ready_ns, uint64_t screen_ns) {
+    const bool missed = screen_ns > aim_ns_ + period_ns_ / 2;
+    strikes_ = missed && ready_ns + margin_ns_ <= aim_ns_ ? strikes_ + 1 : 0;
+    if (strikes_ == kPaceStrikes) {
+        // The drawings kept their margin, so the display closes earlier than the margin allows.
+        margin_ns_ = std::min(margin_ns_ + kPaceStepNs, period_ns_);
+        strikes_ = 0;
+    }
+    calm_ = missed ? 0 : calm_ + 1;
+    if (calm_ == kPaceCalmShows) {
+        margin_ns_ = std::max(margin_ns_ - kPaceStepNs, kPaceMarginNs);
+        calm_ = 0;
+    }
+}
+
+void PresentPacer::place_refresh(uint64_t screen_ns) {
+    const uint64_t passed = screen_ns > refresh_ns_ ? screen_ns - refresh_ns_ : 0;
+    const bool known = period_ns_ != 0 && refresh_ns_ != 0;
+    if (!known || passed > kPaceGridPeriods * period_ns_) {
+        refresh_ns_ = screen_ns;
+        return;
+    }
+    const uint64_t expected = refresh_ns_ + (passed + period_ns_ / 2) / period_ns_ * period_ns_;
+    refresh_ns_ =
+        screen_ns > expected ? expected + (screen_ns - expected) / kPaceLateDivisor : screen_ns;
+}
+
+void PresentPacer::shown(uint64_t ready_ns, uint64_t screen_ns) {
+    showing_ = false;
+    work_.add(ready_ns > started_ns_ ? ready_ns - started_ns_ : 0);
+    if (aim_ns_ != 0) {
+        learn(ready_ns, screen_ns);
+    }
+    place_refresh(screen_ns);
+}
+
+void PresentPacer::skipped() {
+    showing_ = false;
+}
+
+std::optional<uint64_t> PresentPacer::turn_at() const {
+    if (!open_) {
+        return std::nullopt;
+    }
+    if (period_ns_ == 0) {
+        // The shows follow each other, so the picture is done when the one before it is.
+        const uint64_t work = work_.shortest(), made = made_.usual_longest();
+        return started_ns_ + (work > made ? work - made : 0);
+    }
+    if (showing_) {
+        return std::nullopt;
+    }
+    const uint64_t deadline = deadline_ns(), made = made_.usual_longest();
+    return deadline > made ? deadline - made : 0;
+}
+
+void PresentPacer::begin_turn(uint64_t began_ns) {
+    open_ = false;
+    began_ns_ = began_ns;
+}
+
+void PresentPacer::handed_over(uint64_t now_ns) {
+    if (began_ns_ != 0) {
+        made_.add(now_ns > began_ns_ ? now_ns - began_ns_ : 0);
+        began_ns_ = 0;
+    }
 }
 
 /** See the header: one NTSC field rounded up to a whole millisecond. */

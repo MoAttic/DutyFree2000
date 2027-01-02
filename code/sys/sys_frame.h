@@ -68,13 +68,14 @@ inline std::atomic<uint64_t> g_input_polled_ns{0};
 struct FrameRecord {
     uint64_t at_ns = 0;               /**< When the frame was shown. */
     uint64_t interval_ns = 0;         /**< Time since the frame before, zero for the first. */
-    uint64_t work_ns = 0;             /**< Replay and show time of the frame. */
+    uint64_t work_ns = 0;             /**< Start of the show to the drawing being done. */
     std::optional<uint64_t> gpu_ns{}; /**< GPU time of the last finished show, none without one. */
     uint32_t draw_calls = 0, vertices = 0, state_changes = 0, passes = 0;
     std::optional<uint64_t> input_age_ns{}; /**< Input poll to hand over, none before a poll. */
     uint64_t queue_ns = 0;                  /**< Hand over to the presenter thread taking it. */
     uint64_t replay_ns = 0;                 /**< Taking it to the start of the show. */
-    uint64_t drain_ns = 0;                  /**< The wait for the device after the swap. */
+    uint64_t swap_ns = 0;                   /**< The drawing being done to the end of the swap. */
+    std::optional<uint64_t> total_ns{};     /**< Input poll to the end of the swap. */
 };
 
 /** The last frames shown, in a fixed array, so recording one never allocates. */

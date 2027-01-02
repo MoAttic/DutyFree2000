@@ -5,6 +5,8 @@
  *  simulation come from the step clock of MoTech. Nothing here reads a clock of its own, so tests
  * drive it with fake clocks. Only sleep_until and sleep_for touch the host. */
 #pragma once
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -142,15 +144,97 @@ struct Cadence {
 
 /** Presents again until the wait of the plan ends, as often as its rate allows inside its tick.
  *  The caller keeps the cadence from one wait to the next. Wait sleeps until a time and returns the
- *  time it woke. Draw presents the picture at an alpha inside the tick and returns the time after
- *  it. The alpha comes from the picture time of the cadence, which is told of the tick picture once
- *  and of each wake up once. Each present is timed from the slot of the one before,
- * so the cost of a draw and a late wake do not add up, and a host that falls behind makes up one
- *  present at most. A cap of MOTECH_FRAME_LIMIT_UNCAPPED presents back to back until the wait or
- *  the room of the tick ends. Returns the count of presents. */
+ *  time it woke. A time at or past the end of the plan is followed by no present. Draw presents the
+ *  picture at an alpha inside the tick and returns the time after it. The alpha comes from the
+ *  picture time of the cadence, which is told of the tick picture once and of each wake up once.
+ *  Each present is timed from the slot of the one before, so the cost of a draw and a late wake do
+ *  not add up, and a host that falls behind makes up one present at most. A cap of
+ *  MOTECH_FRAME_LIMIT_UNCAPPED presents back to back until the wait or the room of the tick ends.
+ *  Returns the count of presents. */
 int present_between(const IdleSchedule &plan, Cadence &cadence,
                     const std::function<uint64_t(uint64_t until_ns)> &wait,
                     const std::function<uint64_t(double alpha)> &draw);
+
+/** The shows a pacer measures before it forgets the oldest one. */
+inline constexpr size_t kPaceWindow = 64;
+/** One in this many of the measured costs may be a hiccup of the host, which no plan leaves room
+ *  for. Otherwise one hiccup would hold every picture back for the whole window. */
+inline constexpr size_t kPaceHiccupShare = 32;
+/** The time a pacer leaves between the end of the drawing and the refresh. It grows by one step
+ * when as many drawings in a row as there are strikes kept the margin and missed their refresh, and
+ * it gives a step back after a calm run. One miss alone is a stall of the host. */
+inline constexpr uint64_t kPaceMarginNs = 2000000;
+inline constexpr uint64_t kPaceStepNs = 1000000;
+inline constexpr uint32_t kPaceCalmShows = 3600;
+inline constexpr uint32_t kPaceStrikes = 3;
+/** The part, as a divisor, that a late end of a show moves the expected refreshes by. */
+inline constexpr uint64_t kPaceLateDivisor = 8;
+/** The most periods over which the refreshes are expected to keep their grid. */
+inline constexpr uint64_t kPaceGridPeriods = 8;
+
+/** The last durations of one kind of work, in a fixed array. */
+class RecentCosts {
+  public:
+    /** Keeps a duration in place of the oldest one. */
+    void add(uint64_t ns);
+    /** The longest duration kept without the share of the hiccups, zero before the first. */
+    uint64_t usual_longest() const;
+    /** The shortest duration kept, zero before the first. */
+    uint64_t shortest() const;
+
+  private:
+    std::array<uint64_t, kPaceWindow> ns_{};
+    size_t count_ = 0, next_ = 0;
+};
+
+/**
+ * Keeps a finished picture from waiting for the display. A show that waits for the refresh holds
+ * its picture for the rest of that refresh, so the pacer puts the take of the next picture as late
+ * as the measured work allows. It also gives the producer one turn for each picture taken, timed so
+ * that an extra picture is done just before its take. No picture is then made that nobody sees.
+ * Without a period a show never waits, so a picture is taken at once. The owner guards it.
+ */
+class PresentPacer {
+  public:
+    /** Sets the refresh period of a display whose shows wait for it, zero for shows that do not. A
+     *  new period forgets what was measured. */
+    void set_period(uint64_t period_ns);
+    /** Tells when to take the picture that waits. It is never before now. */
+    uint64_t take_at(uint64_t now_ns);
+    /** A picture was taken. The next turn is open. */
+    void taken(uint64_t now_ns);
+    /** The picture taken last was drawn at ready_ns, and its show ended at screen_ns. */
+    void shown(uint64_t ready_ns, uint64_t screen_ns);
+    /** The picture taken last had nothing to show. */
+    void skipped();
+    /** Tells when the producer may begin an extra picture. Nothing while its last one waits, or
+     *  while the show runs that the time depends on. */
+    std::optional<uint64_t> turn_at() const;
+    /** The producer begins the picture of its turn. */
+    void begin_turn(uint64_t began_ns);
+    /** A picture was handed over, which ends the turn that was begun. */
+    void handed_over(uint64_t now_ns);
+
+  private:
+    /** When the picture for the next refresh has to be taken, zero when nothing tells. */
+    uint64_t deadline_ns() const;
+    /** Learns from a picture that was taken before the refresh it aimed for. */
+    void learn(uint64_t ready_ns, uint64_t screen_ns);
+    /** Places the refreshes by the end of a show. A late end moves them by a part only, since a
+     *  thread can wake late but never before the refresh. */
+    void place_refresh(uint64_t screen_ns);
+
+    uint64_t period_ns_ = 0, margin_ns_ = kPaceMarginNs;
+    uint64_t refresh_ns_ = 0; /**< The refresh the last show ended with, zero before one. */
+    uint64_t planned_ns_ = 0; /**< The take a picture waits for, zero for none. */
+    uint64_t started_ns_ = 0; /**< When the work on the last taken picture was due. */
+    uint64_t aim_ns_ = 0;     /**< The refresh that picture aimed for, zero for none. */
+    uint64_t began_ns_ = 0;   /**< When the producer began its turn, zero outside of one. */
+    uint32_t calm_ = 0;       /**< The timed shows since the last miss. */
+    uint32_t strikes_ = 0;    /**< The misses in a row that kept the margin. */
+    bool showing_ = false, open_ = true;
+    RecentCosts work_, made_;
+};
 
 /** Tells how long a menu waits for a window event before it redraws, in whole milliseconds, one
  *  guest field rounded up. */

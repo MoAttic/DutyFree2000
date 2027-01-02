@@ -737,10 +737,17 @@ std::string present_spike_line(const FrameRecord &record, uint64_t spikes) {
     return line.data();
 }
 
+/** What the presenter thread does in one round. */
+struct Round {
+    const std::function<void()> *call = nullptr;
+    bool fresh = false;
+    uint64_t lists = 0; /**< The count of lists to stop the replay at. */
+};
+
 /** Everything the two threads share, under one lock that nobody holds across device work. */
 struct PresenterThread::Impl {
     mutable std::mutex lock;
-    std::condition_variable wake, done;
+    std::condition_variable wake, done, turn;
     Frame pending;
     uint64_t submitted = 0;
     const std::function<void()> *call = nullptr;
@@ -749,15 +756,21 @@ struct PresenterThread::Impl {
     uint64_t shown = 0;
     std::optional<uint64_t> gpu_ns;
     FrameRing ring;
+    PresentPacer pacer;
     std::thread thread;
 
     /** Opens the device and serves it until the stop. */
     void run(const Open &open);
+    /** Sleeps until there is work, and takes the pending frame once its time has come. Nothing when
+     *  the thread is to stop. The guard holds the lock. */
+    std::optional<Round> next_round(std::unique_lock<std::mutex> &guard, Frame &frame);
     /** Moves the pending frame into the one to show. The caller holds the lock. */
     void take(Frame &frame);
     /** Shows one frame and records its timing. */
     void show(PresentDevice &device, Frame &frame);
 
+    uint64_t taken = 0;     /**< The frames taken or replaced. Presenter thread only. */
+    uint64_t served = 0;    /**< The lists replayed. Presenter thread only. */
     BenchmarkRun benchmark; /**< The frames of a telemetry run. Presenter thread only. */
     GpuCounters counted{};  /**< The totals at the frame before. Presenter thread only. */
     uint64_t logged_at = 0; /**< When a spike was last printed. Presenter thread only. */
@@ -779,6 +792,36 @@ void PresenterThread::Impl::take(Frame &frame) {
     frame.overlay.runs.swap(pending.overlay.runs);
 }
 
+/** See the header. */
+std::optional<Round> PresenterThread::Impl::next_round(std::unique_lock<std::mutex> &guard,
+                                                       Frame &frame) {
+    while (!stopping) {
+        const bool waiting = submitted != taken;
+        // The lists of a frame were queued before the frame was handed over, so they run first.
+        // Later ones may clear what it shows, so they wait until it is on screen. A frame can also
+        // be handed over once the lock is open, so a round without one stops at the lists of now.
+        const uint64_t lists = waiting ? pending.lists : gpu_enqueued();
+        const uint64_t now = monotonic_ns();
+        const uint64_t due = waiting ? pacer.take_at(now) : now;
+        if (waiting && due <= now) {
+            take(frame);
+            taken = submitted;
+            pacer.taken(now);
+            turn.notify_all();
+            return Round{call, true, lists};
+        }
+        if (call != nullptr || lists > served) {
+            return Round{call, false, lists};
+        }
+        if (waiting) {
+            wake.wait_for(guard, std::chrono::nanoseconds(due - now));
+        } else {
+            wake.wait(guard);
+        }
+    }
+    return std::nullopt;
+}
+
 /** Serves the device: a call first, then the queued lists, then the newest frame. */
 void PresenterThread::Impl::run(const Open &open) {
     const ThreadRole role(kPresenterRole);
@@ -798,35 +841,18 @@ void PresenterThread::Impl::run(const Open &open) {
     ready = true;
     done.notify_all();
     Frame frame;
-    uint64_t taken = 0;
-    for (;;) {
-        wake.wait(guard, [&] {
-            const bool queued = call || submitted != taken;
-            return stopping || queued || gpu_pending() > 0;
-        });
-        if (stopping) {
-            break;
-        }
-        const std::function<void()> *work = call;
-        const bool fresh = submitted != taken;
-        if (fresh) {
-            take(frame);
-            taken = submitted;
-        }
-        // The lists of a frame were queued before the frame was handed over, so they run first.
-        // Later ones may clear what it shows, so they wait until it is on screen. A frame can also
-        // be handed over once the lock is open, so a round without one stops at the lists of now.
-        const uint64_t lists = fresh ? frame.lists : gpu_enqueued();
+    while (const std::optional<Round> round = next_round(guard, frame)) {
         guard.unlock();
-        if (work) {
-            (*work)();
+        if (round->call) {
+            (*round->call)();
             guard.lock();
             call = nullptr;
             done.notify_all();
             guard.unlock();
         }
-        (void)gpu_service(device->api(), lists);
-        if (fresh) {
+        (void)gpu_service(device->api(), round->lists);
+        served = std::max(served, round->lists);
+        if (round->fresh) {
             show(*device, frame);
         }
         guard.lock();
@@ -842,31 +868,34 @@ void PresenterThread::Impl::show(PresentDevice &device, Frame &frame) {
     const bool blank = display.target == MOTECH_GPU_NO_NAME ? !frame.has_overlay
                                                             : !gpu_target_drawn(display.target);
     if (blank) {
+        const std::lock_guard guard(lock);
+        pacer.skipped();
+        turn.notify_all();
         return;
     }
     if (display.other_field != MOTECH_GPU_NO_NAME && !gpu_target_drawn(display.other_field)) {
         display.other_field = MOTECH_GPU_NO_NAME;
     }
     const uint64_t start = monotonic_ns();
-    device.show(display, frame.output, frame.placement,
-                frame.has_overlay ? &frame.overlay : nullptr);
-    const uint64_t end = monotonic_ns();
+    const uint64_t drawn = device.show(display, frame.output, frame.placement,
+                                       frame.has_overlay ? &frame.overlay : nullptr);
     device.finish();
-    const uint64_t drained = monotonic_ns();
+    const uint64_t swapped = monotonic_ns();
     const std::optional<uint64_t> gpu = gpu_time(device.api());
     if (telemetry_counters().on) {
-        benchmark.frame(drained, process_cpu_ns(), gpu);
+        benchmark.frame(swapped, process_cpu_ns(), gpu);
     }
     const GpuCounters now = gpu_counters();
     FrameRecord record;
-    record.at_ns = drained;
-    record.work_ns = end - start;
+    record.at_ns = swapped;
+    record.work_ns = drawn - start;
     if (frame.polled_ns != 0 && frame.polled_ns <= frame.submitted_ns) {
         record.input_age_ns = frame.submitted_ns - frame.polled_ns;
+        record.total_ns = swapped - frame.polled_ns;
     }
     record.queue_ns = frame.taken_ns - frame.submitted_ns;
     record.replay_ns = start - frame.taken_ns;
-    record.drain_ns = drained - end;
+    record.swap_ns = swapped - drawn;
     record.gpu_ns = gpu;
     record.draw_calls = uint32_t(now.draw_calls - counted.draw_calls);
     record.vertices = uint32_t(now.vertices - counted.vertices);
@@ -879,12 +908,14 @@ void PresenterThread::Impl::show(PresentDevice &device, Frame &frame) {
         const std::lock_guard guard(lock);
         gpu_ns = gpu;
         ++shown;
+        pacer.shown(drawn, swapped);
+        turn.notify_all();
         spike = ring.push(record);
         record.interval_ns = ring.at(ring.size() - 1).interval_ns;
         spikes = ring.spikes();
     }
-    if (spike && drained - logged_at >= kSpikeLogNs) {
-        logged_at = drained;
+    if (spike && swapped - logged_at >= kSpikeLogNs) {
+        logged_at = swapped;
         dfs_write_text(stderr, "%s", present_spike_line(record, spikes).c_str());
     }
 }
@@ -918,6 +949,7 @@ void PresenterThread::submit(const GpuDisplay &display, Size output, Presentatio
         p.pending.lists = gpu_enqueued();
         p.pending.polled_ns = g_input_polled_ns.load(std::memory_order_relaxed);
         p.pending.submitted_ns = monotonic_ns();
+        p.pacer.handed_over(p.pending.submitted_ns);
         p.pending.placement = placement;
         p.pending.has_overlay = overlay != nullptr;
         if (overlay) {
@@ -927,6 +959,39 @@ void PresenterThread::submit(const GpuDisplay &display, Size output, Presentatio
         ++p.submitted;
     }
     p.wake.notify_one();
+}
+
+/** See the header. */
+uint64_t await_present_turn(PresentPacer &pacer, std::unique_lock<std::mutex> &guard,
+                            std::condition_variable &turn, const bool &ended, uint64_t until_ns) {
+    const uint64_t asked = monotonic_ns();
+    uint64_t now = asked;
+    while (now < until_ns && !ended) {
+        const std::optional<uint64_t> at = pacer.turn_at();
+        if (at && *at <= now) {
+            // A late wake up is part of what the picture costs, and the time before the question
+            // is not.
+            pacer.begin_turn(std::max(*at, asked));
+            return now;
+        }
+        const uint64_t next = at ? std::min(*at, until_ns) : until_ns;
+        turn.wait_for(guard, std::chrono::nanoseconds(next - now));
+        now = monotonic_ns();
+    }
+    return std::max(now, until_ns);
+}
+
+/** Sets the period under the lock. */
+void PresenterThread::pace(uint64_t period_ns) {
+    const std::lock_guard guard(impl_->lock);
+    impl_->pacer.set_period(period_ns);
+}
+
+/** Waits under the lock, which the wait opens. */
+uint64_t PresenterThread::await_turn(uint64_t until_ns) {
+    Impl &p = *impl_;
+    std::unique_lock guard(p.lock);
+    return await_present_turn(p.pacer, guard, p.turn, p.stopping, until_ns);
 }
 
 /** The lock closes the window between the thread looking for work and going to sleep. */
@@ -958,6 +1023,7 @@ void PresenterThread::stop() {
         p.stopping = true;
     }
     p.wake.notify_one();
+    p.turn.notify_all();
     if (p.thread.joinable()) {
         p.thread.join();
         if (telemetry_counters().on) {

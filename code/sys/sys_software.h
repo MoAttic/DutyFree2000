@@ -23,8 +23,8 @@ class SoftwareDevice final : public PresentDevice {
     const MoTechGpuApi &api() override;
     /** Draws the display into the picture and hands it over. An output without pixels is skipped.
      *  Fails fast with the words of the device when it refuses the show. */
-    void show(const GpuDisplay &display, Size output, Presentation placement,
-              const OverlayFrame *overlay) override;
+    uint64_t show(const GpuDisplay &display, Size output, Presentation placement,
+                  const OverlayFrame *overlay) override;
     /** The picture is done when show returns. */
     void finish() override {}
 

@@ -116,7 +116,7 @@ bool FrameRing::push(FrameRecord record) noexcept {
 
 /** See the header: one summary line of the held frames. */
 void FrameRing::report(std::FILE *out) const {
-    std::vector<uint64_t> intervals, gpu, input_age, queued, replay, show, drain;
+    std::vector<uint64_t> intervals, gpu, input_age, queued, replay, show, swap, total;
     uint64_t calls = 0;
     for (size_t i = 0; i < size(); ++i) {
         const FrameRecord &r = at(i);
@@ -133,7 +133,10 @@ void FrameRing::report(std::FILE *out) const {
         queued.push_back(r.queue_ns);
         replay.push_back(r.replay_ns);
         show.push_back(r.work_ns);
-        drain.push_back(r.drain_ns);
+        swap.push_back(r.swap_ns);
+        if (r.total_ns) {
+            total.push_back(*r.total_ns);
+        }
     }
     std::array<char, kGpuTextBytes> gpu_text{"gpu_ms unavailable"};
     if (!gpu.empty()) {
@@ -151,7 +154,8 @@ void FrameRing::report(std::FILE *out) const {
     write_stage(out, "queue", std::move(queued));
     write_stage(out, "replay", std::move(replay));
     write_stage(out, "show", std::move(show));
-    write_stage(out, "drain", std::move(drain));
+    write_stage(out, "swap", std::move(swap));
+    write_stage(out, "total", std::move(total));
     dfs_write_text(out, "\n");
 }
 

@@ -62,6 +62,10 @@ close in order. Stable first light needs all five and the frame time floors.
     before the next tick. The alpha of each
     extra present comes from the MoTech picture clock, locked to the cap when a tick holds a whole number of its
     periods, so a late wake up moves nothing there. `frame_limit_test`.
+  - Present pacing: `sys::PresentPacer` measures the work of each show. With VSync the presenter takes a picture as
+    late as the next refresh allows, and the guest makes an extra picture only when the presenter gives it a turn. So
+    no picture ages behind a swap and no redraw is queued that nobody sees. The `latency:` line of a telemetry run
+    splits the way of a picture into its stages. `present_latency_test`.
   - Frame redraw: `gs_gpu_redraw` draws the kept frame again at each extra present, in targets of the bridge. A mesh
     that knows its camera tick (`MeshDraw::tick_view`) is clipped again for `renderer::interpolated_view`, on the way
     from the view of its tick to the next. All else is drawn as it was. `world_mesh_test`, `interp_test`.

@@ -25,6 +25,9 @@ class NoPresenter final : public sys::Presenter {
                              const sys::OverlayFrame *) override {
         return {};
     }
+    uint64_t await_turn(uint64_t) override {
+        return sys::monotonic_ns();
+    }
     sys::Size output() const override {
         return {};
     }

@@ -47,6 +47,9 @@ class Recorder final : public sys::Presenter {
         ++frames;
         return {};
     }
+    uint64_t await_turn(uint64_t) override {
+        return sys::monotonic_ns();
+    }
     sys::Size output() const override {
         return sys::turned_size(kUpright, sys::screen_turns());
     }

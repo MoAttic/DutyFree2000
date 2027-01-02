@@ -44,10 +44,10 @@ MoTechGpuApi SoftwareDevice::capturing_table() {
 }
 
 /** Draws, then hands the picture over. */
-void SoftwareDevice::show(const GpuDisplay &display, Size output, Presentation placement,
-                          const OverlayFrame *overlay) {
+uint64_t SoftwareDevice::show(const GpuDisplay &display, Size output, Presentation placement,
+                              const OverlayFrame *overlay) {
     if (output.w < 1 || output.h < 1) {
-        return;
+        return monotonic_ns();
     }
     const Size glass = turned_size(output, placement.turns);
     if (motech_gpu_soft_set_output(soft_.get(), glass.w, glass.h) != MOTECH_OK) {
@@ -62,6 +62,8 @@ void SoftwareDevice::show(const GpuDisplay &display, Size output, Presentation p
                 .done = [](void *, int) {},
                 .user = nullptr};
     backdrop_.show(capturing_table(), display, output, placement, overlay);
+    const uint64_t drawn = monotonic_ns();
     put_(picture_, glass);
+    return drawn;
 }
 } // namespace dfs::sys

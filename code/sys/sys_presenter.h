@@ -7,11 +7,14 @@
 #include "sys_overlay.h"
 #include "sys_public.h"
 #include "sys_report.h"
+#include "sys_time.h"
 #include <atomic>
+#include <condition_variable>
 #include <csignal>
 #include <cstdio>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 
@@ -25,6 +28,10 @@ class Presenter {
      *  it, and returns what the host heard since the last frame. */
     virtual NativeInput present(const GpuDisplay &display, Presentation placement,
                                 const OverlayFrame *overlay) = 0;
+    /** Waits until a picture begun now is the next one shown, and returns the time then. Returns
+     *  until_ns or later when that does not come before it. A caller that gets a turn MUST present
+     *  one picture. */
+    virtual uint64_t await_turn(uint64_t until_ns) = 0;
     /** The output in pixels, zero before the first frame. */
     virtual Size output() const = 0;
     /** Displays swapped onto the screen since the presenter opened. A handed over display that a
@@ -57,10 +64,11 @@ class PresentDevice {
     virtual ~PresentDevice() = default;
     /** The table that drives the device. */
     virtual const MoTechGpuApi &api() = 0;
-    /** Shows a display in an output. */
-    virtual void show(const GpuDisplay &display, Size output, Presentation placement,
-                      const OverlayFrame *overlay) {
+    /** Shows a display in an output. Returns when the drawing was done and the swap began. */
+    virtual uint64_t show(const GpuDisplay &display, Size output, Presentation placement,
+                          const OverlayFrame *overlay) {
         backdrop_.show(api(), display, output, placement, overlay);
+        return monotonic_ns();
     }
     /** Returns once the device has done the frame it showed last. The presenter thread calls it
      *  after every show and only then takes the next frame, so no frame waits in the driver behind
@@ -135,14 +143,22 @@ bool gpu_timer_available(const MoTechGpuApi &device);
 std::optional<MoTechGlProfile>
 open_desktop_profile(const std::function<bool(MoTechGlProfile)> &open);
 
+/** Waits until the pacer gives the producer a turn, and begins it. Returns the time of the turn, or
+ *  until_ns or later when none came or the presenter ended. The guard holds the lock of the pacer,
+ *  and turn is notified after each take and each show. */
+uint64_t await_present_turn(PresentPacer &pacer, std::unique_lock<std::mutex> &guard,
+                            std::condition_variable &turn, const bool &ended, uint64_t until_ns);
+
 /** A thread that owns the device. It replays the queued lists on every wake and shows the newest
  *  display it was handed, before any list queued after that hand over. A display no list has drawn
  *  is not shown, so the last picture stays instead of a black one.
  *
  *  A producer only copies its frame into a slot, so a slow or blocked show never stalls it, and a
  *  frame nobody got to is replaced by the next one. The thread waits for the device to finish each
- *  show before it takes the slot again, so the frame it takes is the newest one. A device failure
- * after the start ends the process with the words of the device. */
+ *  show before it takes the slot again, so the frame it takes is the newest one. On a display whose
+ *  swaps wait it takes the frame as late as the next refresh allows, so a frame ages in the slot,
+ *  where a newer one replaces it, and not behind a swap. A device failure after the start ends the
+ *  process with the words of the device. */
 class PresenterThread {
   public:
     /** Makes the device, on the presenter thread. */
@@ -156,6 +172,10 @@ class PresenterThread {
     /** Hands over a frame and returns at once. The overlay quads are copied. */
     void submit(const GpuDisplay &display, Size output, Presentation placement,
                 const OverlayFrame *overlay);
+    /** Sets the refresh period of a display whose swaps wait for it, zero for swaps that do not. */
+    void pace(uint64_t period_ns);
+    /** Waits for the turn of an extra frame, as Presenter::await_turn says. */
+    uint64_t await_turn(uint64_t until_ns);
     /** Wakes the thread after a list was queued. Any thread. */
     void wake();
     /** Runs a call on the presenter thread between two frames and waits for it. */

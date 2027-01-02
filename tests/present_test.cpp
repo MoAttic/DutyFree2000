@@ -70,13 +70,14 @@ class GatedDevice final : public sys::PresentDevice {
     const MoTechGpuApi &api() override {
         return fake_.api();
     }
-    void show(const sys::GpuDisplay &display, sys::Size output, sys::Presentation placement,
-              const sys::OverlayFrame *overlay) override {
+    uint64_t show(const sys::GpuDisplay &display, sys::Size output, sys::Presentation placement,
+                  const sys::OverlayFrame *overlay) override {
         seen_.order += 's';
         seen_.outputs.push_back(output);
         seen_.passes.push_back(fake_.of(MOTECH_GPU_PASS).size());
         seen_.gate.pass();
         sys::gpu_show(api(), display, output, placement, overlay);
+        return sys::monotonic_ns();
     }
     void finish() override {
         seen_.order += 'f';

@@ -16,6 +16,10 @@ class HeadlessPresenter final : public Presenter {
     /** Replays the queued lists and shows the display in an output of its own size. */
     NativeInput present(const GpuDisplay &display, Presentation placement,
                         const OverlayFrame *overlay) override;
+    /** Each display is shown inside its present, so every moment is a turn. */
+    uint64_t await_turn(uint64_t) override {
+        return monotonic_ns();
+    }
     /** The size of the last display, zero before the first. */
     Size output() const override {
         return output_;

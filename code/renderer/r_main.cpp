@@ -865,11 +865,14 @@ void idle_present(uint64_t until_ns) {
     }
     const uint64_t tick = s.host.version == kPalBaseVersion ? sys::kPalFieldNs : sys::kNtscFieldNs;
     const sys::IdleSchedule plan{until_ns, s.held_at_ns, tick, *cap, kIdleGuardNs};
+    // A picture is made only for a turn of the presenter, so none waits behind another.
+    const uint64_t end_ns = std::min(until_ns, s.held_at_ns + tick - kIdleGuardNs);
     sys::present_between(
         plan, s.cadence,
-        [](uint64_t wake_ns) {
+        [until_ns, end_ns](uint64_t wake_ns) {
             sys::sleep_until(wake_ns);
-            return sys::monotonic_ns();
+            const uint64_t turn_ns = sys::presenter().await_turn(end_ns);
+            return turn_ns < end_ns ? turn_ns : until_ns;
         },
         [&](double alpha) {
             const PictureAlpha placed(s.held_again ? 1.0 : alpha);
