@@ -15,7 +15,6 @@
 #include "fakes/ragdoll_person.h"
 #include "g_r5900_interp.h"
 #include "gs/gs_state.h"
-#include "iop/pad.h"
 #include "shim.h"
 #include "sys/sys_public.h"
 #include "sys/sys_watch.h"
@@ -176,13 +175,13 @@ int main(int argc, char **argv) {
     shim_set_limit(UINT64_MAX);
     k_init();
     gs_init();
-    pad_init("");
+    pad_script("");
     auto game = GetGameAPI(shim_imports());
     assert(game);
     try {
         (void)game->boot(ram.data(), kBase, [&] {
-            open_port(0, 0, kPadBuffer);
-            open_port(1, 0, kSecondPad);
+            open_pad(0, kPadBuffer);
+            open_pad(1, kSecondPad);
             map_guest_memories();
             cases.run("bytes", [] { in_a_fallen_match(a_restore_gives_back_every_byte); });
             cases.run("replay", [] { in_a_fallen_match(a_replay_ends_the_same); });

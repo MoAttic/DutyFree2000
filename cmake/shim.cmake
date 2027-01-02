@@ -12,7 +12,7 @@ add_library(dfs_shim STATIC
   shim/boot/game_cast.cpp shim/boot/cast_exit.cpp shim/boot/disc_files.cpp
   shim/boot/game_level.cpp shim/boot/game_demo.cpp shim/boot/game_menu_art.cpp
   shim/boot/game_open_packs.cpp
-  shim/iop/cd.cpp shim/iop/mc.cpp shim/iop/pad.cpp
+  shim/iop/cd.cpp shim/iop/mc.cpp
   shim/iop/ps2_mc_fs.cpp shim/iop/sound.cpp
   shim/vu/vif.cpp shim/ee/guest_libc.cpp ${DFS_VU1_SOURCES})
 target_include_directories(dfs_shim PUBLIC shim)

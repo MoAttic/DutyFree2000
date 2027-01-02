@@ -6,6 +6,7 @@
 #include "client/snd_public.h"
 #include "ee/ee_state.h"
 #include "ee/guest_parts.h"
+#include "g_joy_input.h"
 #include "g_public.h"
 extern "C" {
 #include "g_rng.h"
@@ -46,6 +47,15 @@ void walk_random(StateIo &io) {
     dfs::guest::fields(io, state.guest_seed, state.pinned, state.draws);
     if (io.loading() && io.ok() && !game_rng_load(&state)) {
         io.fail();
+    }
+}
+
+/** Moves the pads of the last step and the turns that wait for a player tick. */
+void walk_pad(StateIo &io) {
+    for (GamePadSeat &seat : g_pad_seats) {
+        dfs::guest::fields(io, seat.pad.connected, seat.pad.buttons, seat.pad.axes,
+                           seat.pad.look.yaw, seat.pad.look.pitch, seat.waiting.yaw,
+                           seat.waiting.pitch, seat.fields);
     }
 }
 

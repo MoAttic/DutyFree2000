@@ -15,7 +15,6 @@
 #include "g_r5900_interp.h"
 #include "gs/gs_state.h"
 #include "iop/cd.h"
-#include "iop/pad.h"
 #include "shim.h"
 #include "sys/sys_public.h"
 #include "sys/sys_watch.h"
@@ -486,13 +485,13 @@ int main(int argc, char **argv) {
     shim_set_limit(UINT64_MAX);
     k_init();
     gs_init();
-    pad_init("");
+    pad_script("");
     auto game = GetGameAPI(shim_imports());
     assert(game);
     try {
         (void)game->boot(ram.data(), kBase, [&] {
-            open_port(0, 0, kPadBuffer);
-            open_port(1, 0, kPadBuffer + 0x100);
+            open_pad(0, kPadBuffer);
+            open_pad(1, kSecondPad);
             map_guest_memories();
             uint64_t tick = 0;
             group.run("a load replays", [&] { a_load_replays(tick); });

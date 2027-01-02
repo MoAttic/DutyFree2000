@@ -5,7 +5,6 @@
 #include "fakes/guest_program.h"
 #include "g_r5900_interp.h"
 #include "gs/gs_state.h"
-#include "iop/pad.h"
 #include "shim.h"
 #include <algorithm>
 #include <bit>
@@ -131,7 +130,7 @@ static void test_field_without_core(uint8_t *ram) {
     shim_set_limit(UINT64_MAX);
     k_init();
     gs_init();
-    pad_init("");
+    pad_script("");
     auto game = GetGameAPI(shim_imports());
     assert(game);
     try {

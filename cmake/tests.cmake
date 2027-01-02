@@ -277,7 +277,7 @@ foreach(spec IN LISTS dfs_card_cases)
 endforeach()
 
 foreach(name IN ITEMS pad options_menu)
-  dfs_adapter_test(${name} dfs_options shim/iop/pad.cpp)
+  dfs_adapter_test(${name} dfs_options)
 endforeach()
 target_sources(options_menu_test PRIVATE tests/fakes/fake_disk.cpp)
 dfs_adapter_test(diagnostics dfs_options tests/fakes/fake_disk.cpp)
@@ -501,6 +501,14 @@ add_test(NAME botplayer COMMAND botplayer_test)
 # The mouse look from the counts to the view angles of a made up guest.
 dfs_adapter_test(look dfs_shim)
 add_test(NAME look COMMAND look_test)
+
+# The controllers and the text of a made up guest, one unit test for each edition.
+foreach(name IN ITEMS joy text)
+  dfs_adapter_test(${name} dfs_shim)
+  foreach(index RANGE 2)
+    add_test(NAME ${name}_${index} COMMAND ${name}_test ${index} 3)
+  endforeach()
+endforeach()
 
 # The files that the host brings to the guest by name.
 dfs_adapter_test(host_files dfs_shim)

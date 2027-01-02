@@ -3,11 +3,12 @@
 // thread mixes the pads into memory, a worker waits on a semaphore, and a vertical blank handler
 // signals it.
 #pragma once
+#include "client/in_public.h"
+#include "g_joy_input.h"
 #include "g_r5900_interp.h"
-#include "iop/pad.h"
 #include "shim.h"
 #include <algorithm>
-#include <cassert>
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -147,14 +148,26 @@ inline void load_program(uint8_t *ram, bool rests = false) {
     }
 }
 
-/** Opens a pad port the way the pad library of a program does. */
-inline void open_port(U port, U slot, U buffer) {
-    constexpr U request = 0xA00;
-    put(g_ram, request, 1);
-    put(g_ram, request + 4, port);
-    put(g_ram, request + 8, slot);
-    put(g_ram, request + 16, buffer);
-    assert(pad_serve({0x80000100, 1, request, 0x80, request, 0x80}));
+/** The guest buffer that shows the pad of each player, zero for a player without one. */
+inline std::array<U, kGuestPlayers> g_pad_buffers{};
+
+/** Writes the pads of a field into guest memory, one half of a buffer after the other. */
+inline void show_pads() {
+    for (unsigned player = 0; player < kGuestPlayers; ++player) {
+        if (g_pad_buffers[player] == 0) {
+            continue;
+        }
+        const GamePad &pad = g_pad_seats[player].pad;
+        const U half = static_cast<U>(k_vblank_count() % 2) * kPadHalf;
+        put(g_ram, g_pad_buffers[player] + half,
+            U{pad.buttons} | U{pad.axes[2]} << 16 | U{pad.connected} << 24);
+    }
+}
+
+/** Shows the pad of a player in a guest buffer from the next field on. */
+inline void open_pad(unsigned player, U buffer) {
+    g_pad_buffers[player] = buffer;
+    k_tick_hook = show_pads;
 }
 
 } // namespace dfs::test

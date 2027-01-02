@@ -25,7 +25,6 @@ namespace {
 /** Guest functions and data of the American release that the hooks use. */
 constexpr uint32_t kDemoLoad = 0x00225740, kDemoStart = 0x00225790, kPlaybackTick = 0x00240EA0,
                    kReplayReset = 0x00202D58, kReplayTick = 0x00202D90, kJoyTick = 0x002037F8,
-                   kMtapTick = 0x002035A8, kControllerTick = 0x002031A8, kCheatTick = 0x002036B0,
                    kJoyBut = 0x00203860, kMemAlloc = 0x00201D38;
 constexpr uint32_t kControllers = 0x0031C740, kPlayerControllers = 0x0031DF68, kParms = 0x0032C4A8,
                    kReplayMode = 0x003AE2D4, kReplayPlayers = 0x003AE2D8,
@@ -34,6 +33,8 @@ constexpr uint32_t kControllers = 0x0031C740, kPlayerControllers = 0x0031DF68, k
                    kUpdateFrames = 0x003AFC50, kSeed = 0x003AFC70, kCount = 0x003AFC78,
                    kFrontEnd = 0x01FC11F8, kSignonArray = 0x003AE5C8, kPlayerSignon = 0x01FBC158,
                    kProfiles = 0x01100000;
+/** The table of button codes, six of 48 bytes with their length at byte 40. */
+constexpr uint32_t kCodes = 0x0031DF98, kCodeBytes = 48;
 constexpr uint32_t kControllerBytes = 384, kHeap = 0x01000000, kStack = 0x01F00000;
 
 std::vector<uint32_t> g_calls;
@@ -50,9 +51,6 @@ template <uint32_t address> void guest(uint8_t *, R5900Context *ctx, PS2Runtime 
     ctx->r[2] = _mm_cvtsi32_si128(static_cast<int32_t>(value));
     ctx->pc = 0;
 }
-
-/** The one hooked function that runs its own body. */
-constexpr game_native_fn kReplayBody = guest<kReplayTick>;
 
 template <uint32_t address> void provide() {
     g_ps2RecompiledFunctionTable[(address - g_ps2RecompiledFunctionTableBase) / 4] = guest<address>;
@@ -217,8 +215,8 @@ void record_and_load(Guest &g) {
     CHECK(*g.seed() == demo::kSeed + 1);
 }
 
-/** The turn of the mouse is in the record that playback reads next, and the guest still plays it.
- */
+/** The turn of the mouse is in the record that playback reads next, and playback gives the
+ *  controller what the record holds. */
 void the_mouse_is_recorded(Guest &g) {
     std::string written;
     GameDemoHooks hooks;
@@ -235,9 +233,15 @@ void the_mouse_is_recorded(Guest &g) {
     const auto recording = demo::parse(written);
     CHECK(recording.records.size() == 3 && recording.records[0].look == 0x0012FFFD);
     g.call(kDemoLoad, 8);
+    const uint32_t base = kControllers + kControllerBytes;
+    g.set(base + 288, 0);
+    g.set(base + 300, 0);
+    *g.seed() = recording.records[0].seed;
     g_calls.clear();
     g.call(kReplayTick);
-    CHECK(g_calls == std::vector<uint32_t>{kReplayTick});
+    CHECK(g_calls.empty() && g.word(kReplayMode) == 1);
+    CHECK(g.word(base + 284) == 0x10 && g.word(base + 288) == 0x20 && g.word(base + 300) == 129);
+    CHECK(g.word(kGameFrame) == 100 && g.word(kReplayPointer) == kHeap + 112 + 26);
     game_set_look_hooks({});
     g.set(kReplayMode, 0);
 }
@@ -290,13 +294,13 @@ void joypad_tick(Guest &g) {
     g.set(kReplayMode, 0);
     g.call(kReplayReset);
     g.set(kControllers + 340, 0xFFFF);
+    for (uint32_t code = 0; code < 6; ++code) { // one press that nobody made
+        g.set(kCodes + code * kCodeBytes, 1);
+        g.set(kCodes + code * kCodeBytes + 40, 1);
+    }
     g_calls.clear();
     g.call(kJoyTick);
-    std::vector<uint32_t> order{kMtapTick};
-    order.insert(order.end(), 8, kControllerTick);
-    order.push_back(kCheatTick);
-    order.push_back(kReplayTick);
-    CHECK(g_calls == order && g.word(kControllers + 340) == 0);
+    CHECK(g_calls.empty() && g.word(kControllers + 340) == 0);
     game_finish_demo_recording();
     CHECK(demo::parse(written).records.size() == 1);
 }
@@ -338,13 +342,9 @@ int main() {
     provide<kReplayReset>();
     provide<kReplayTick>();
     provide<kJoyTick>();
-    provide<kMtapTick>();
-    provide<kControllerTick>();
-    provide<kCheatTick>();
     provide<kJoyBut>();
     provide<kMemAlloc>();
     CHECK(game_promote_select("us-2.0"));
-    game_set_body_runner(kReplayBody);
     format();
     Guest g;
     record_and_load(g);

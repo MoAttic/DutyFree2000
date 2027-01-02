@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "audio_fake.h"
 #include "client/in_bindings.h"
+#include "client/in_public.h"
 #include "client/snd_public.h"
 #include "fakes/fake_disk.h"
-#include "iop/pad.h"
 #include "menu_art_fake.h"
 #include "sys/sys_controls.h"
 #include "sys/sys_disk.h"
@@ -18,15 +18,6 @@
 
 namespace fs = std::filesystem;
 using dfs::test::fake_disk;
-
-uint8_t *g_ram;
-void (*k_tick_hook)() = nullptr;
-uint64_t k_vblank_count() {
-    return 0;
-}
-[[noreturn]] void shim_missing(const std::string &) {
-    std::abort();
-}
 
 static std::string saved_text(const fs::path &path) {
     return fake_disk().text(path);
@@ -1110,21 +1101,15 @@ int main() {
     key(OptionsKey::Confirm);
     assert(menu.rows()[3].value == "RT");
 
-    pad_init("0:10:start+lx=255");
+    pad_script("0:10:start+lx=255");
     pad_host_button(14, true);
     assert(pad_held(0) == ((1 << 14) | (1 << 3)));
-    static uint8_t ram[8192]{};
-    g_ram = ram;
-    const uint32_t buffer = 0x400;
-    std::memcpy(ram + 0x110, &buffer, sizeof(buffer));
+    // The guest reads a pad at rest while the menu is open.
     pad_host_suppress(menu.open());
-    assert(pad_held(0) == 0);
-    ram[0x100] = 1;
-    pad_feed(0, {pad_connected(0), pad_input(0)});
-    assert(pad_serve({0x80000100, 1, 0x100, 0x14, 0x200, 0x18}));
-    assert(ram[0x402] == 255 && ram[0x403] == 255);
-    for (int axis = 4; axis < 8; ++axis)
-        assert(ram[0x400 + axis] == 128);
+    const PadInput rest = pad_input(0);
+    assert(pad_held(0) == 0 && rest.buttons == 0);
+    for (const uint8_t axis : rest.axes)
+        assert(axis == kStickCenterByte);
 
     OptionsStore persisted(std::make_shared<dfs::Engine>(directory / "user"), fake_audio());
     assert(persisted.load().empty() && persisted.effective() == store.effective());

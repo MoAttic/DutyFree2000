@@ -21,7 +21,6 @@ constexpr uint32_t numbglights[] = {0x003AEA88, 0x003A3100, 0x003C8CF0};
 constexpr uint32_t fonts[] = {0x003198A8, 0x0030E0D0, 0x00319C28};
 constexpr uint32_t curfont[] = {0x003AE28C, 0x003A2300, 0x003C84E0};
 constexpr uint32_t ascii8to7[] = {0x00319920, 0, 0x00319CA0};
-constexpr uint32_t textSize[] = {0x00202A88, 0x00202898, 0x00202A88};
 constexpr uint32_t languages[] = {0x002F2C18, 0, 0x002F2F98};
 constexpr uint32_t cur_language[] = {0x003ADB44, 0, 0x003C66C4};
 constexpr uint32_t levelrooms[] = {0x003AEA30, 0x003A309C, 0x003C8C98};
@@ -116,14 +115,6 @@ struct RoomTransforms : NativeVectors {
         word(a, 65);
         word(b + 33 * 10 + 4, 8 + (11 << 16));
         ram[b + 33 * 10 + 8] = 0;
-        g_ps2RecompiledFunctionTable[(textSize[index] - 0x200000) / 4] =
-            [](uint8_t *mem, R5900Context *ctx, PS2Runtime *) {
-                assert(getRegU32(ctx, 6) == a);
-                uint32_t width = 5, height = 11;
-                std::memcpy(mem + getRegU32(ctx, 4), &width, 4);
-                std::memcpy(mem + getRegU32(ctx, 5), &height, 4);
-                ctx->pc = getRegU32(ctx, 31);
-            };
         assert(run(textWidth, Integer, {a}) == 5);
         assert(run(textHeight, Integer, {a}) == 11);
     }

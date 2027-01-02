@@ -9,7 +9,6 @@
 #include "g_r5900_interp.h"
 #include "gs/gs_queue.h"
 #include "gs/gs_queue_host.h"
-#include "iop/pad.h"
 #include "sys/sys_threads.h"
 #include "sys/sys_time.h"
 #include <algorithm>
@@ -339,8 +338,8 @@ uint64_t sound_digest() {
 ThreadRig::ThreadRig(const RigSetup &setup) : setup_(setup), cvars_(motech_cvar_registry_create()) {
     (void)audio_plugin(cvars_);
     audio_init(kDisc);
-    open_port(0, 0, kPadBuffer);
-    open_port(1, 0, kSecondPad);
+    open_pad(0, kPadBuffer);
+    open_pad(1, kSecondPad);
     show_buffer(setup.load);
     use(setup.threads);
 }
@@ -376,7 +375,7 @@ void ThreadRig::play(const RigSetup &setup, const std::function<void(ThreadRig &
         shim_set_limit(UINT64_MAX);
         k_init();
         gs_init();
-        pad_init("");
+        pad_script("");
         try {
             (void)game->boot(ram.data(), kBase, [&] {
                 ThreadRig rig(setup);

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "iop/mc.h"
-#include "iop/pad.h"
 #include "iop/sound.h"
 #include "shim.h"
 #include "sys/sys_report.h"
@@ -22,7 +21,7 @@ bool iop_rpc(const IopCall &call) {
     if (mc_serve(call)) {
         return true;
     }
-    if (!pad_serve(call) && call.recv && call.rsize) {
+    if (call.recv && call.rsize) {
         // an answer of zeros to every call not served yet
         std::memset(ram_ptr(call.recv), 0, call.rsize);
         static int logged = 0;

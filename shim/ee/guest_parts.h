@@ -22,5 +22,3 @@ void walk_iop_sound(dfs::guest::StateIo &io);
 void walk_bodies(dfs::guest::StateIo &io);
 /** The disc servers. The disc itself never changes. */
 void walk_cd(dfs::guest::StateIo &io);
-/** The open pad ports and the pads of the last step. */
-void walk_pad(dfs::guest::StateIo &io);

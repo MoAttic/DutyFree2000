@@ -10,12 +10,12 @@
 #include "boot/game_match.h"
 #include "client/in_public.h"
 #include "ee/guest_state.h"
+#include "g_joy_input.h"
 #include "g_public.h"
 extern "C" {
 #include "g_rng.h"
 }
 #include "iop/mc.h"
-#include "iop/pad.h"
 #include "shim.h"
 #include "sys/sys_public.h"
 #include "sys/sys_time.h"
@@ -142,6 +142,18 @@ int corpse_fade(const Engine &engine) {
     return *value;
 }
 
+/** The pad that the guest reads for a command. */
+GamePad guest_pad(const MoTechMoveCmd &cmd) {
+    static_assert(kStickAxisCount == kGamePadAxes);
+    const PadInput input = pad_of(cmd);
+    GamePad pad{.connected = true,
+                .buttons = input.buttons,
+                .axes = {},
+                .look = {input.look.yaw, input.look.pitch}};
+    std::copy_n(input.axes, kStickAxisCount, pad.axes);
+    return pad;
+}
+
 /** Runs one guest field with the pads of the commands. A tick that already ran is not shown. */
 int step_world(void *, const MoTechSimInput *input) {
     return guarded([&]() -> int {
@@ -151,7 +163,7 @@ int step_world(void *, const MoTechSimInput *input) {
         motech_shared_random_advance(game_rng_shared());
         for (unsigned player = 0; player < kGuestPlayers; ++player) {
             const bool connected = ((input->participants >> player) & 1u) != 0;
-            pad_feed(player, {connected, connected ? pad_of(input->cmds[player]) : PadInput{}});
+            game_feed_pad(player, connected ? guest_pad(input->cmds[player]) : GamePad{});
         }
         const bool again = g_sim.any_ran && input->tick <= g_sim.newest_tick;
         k_run_field(again);

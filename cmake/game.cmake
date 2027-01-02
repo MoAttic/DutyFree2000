@@ -19,6 +19,7 @@ add_library(dfs_game STATIC code/game/g_promote.cpp code/game/g_guest.cpp code/g
   code/game/g_demo.cpp code/game/g_oracle.cpp
   # What the host adds to several guest units.
   code/game/g_cast_native.cpp code/game/g_look_native.cpp code/game/g_rooms_native.cpp
+  code/game/g_joy_input.cpp code/game/g_text_draw.cpp
   # One file for each guest unit.
   code/game/g_anim_native.cpp code/game/g_bg_native.cpp code/game/g_bullet_native.cpp
   code/game/g_cam_native.cpp code/game/g_challenge_native.cpp code/game/g_cheats_native.cpp

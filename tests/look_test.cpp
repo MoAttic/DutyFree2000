@@ -5,8 +5,8 @@
 #include "client/in_public.h"
 #include "dfs_check.h"
 #include "fakes/fake_diagnostics.h"
+#include "g_joy_input.h"
 #include "g_public.h"
-#include "iop/pad.h"
 #include "native_table.h"
 #include "sys/sys_interp.h"
 #include "sys/sys_time.h"
@@ -232,10 +232,10 @@ void call(uint32_t address, uint32_t first = 0) {
 
 /** Feeds the turn of a field to a player, as a step of the simulation does. */
 void feed(unsigned player, double yaw, double pitch = 0) {
-    PadInput pad;
+    GamePad pad{.connected = true};
     pad.look = {static_cast<int32_t>(std::llround(yaw / kDegreesPerUnit)),
                 static_cast<int32_t>(std::llround(pitch / kDegreesPerUnit))};
-    pad_feed(player, {true, pad});
+    game_feed_pad(player, pad);
 }
 
 /** Puts a player at rest into an edition, driven by a controller. */
@@ -248,7 +248,7 @@ void stand(const Edition &at, uint32_t controller) {
     put(at.controllers, controller);
     put(at.mode, 0u);
     put(kPlayer + kFov, 60.0f);
-    pad_drop_looks();
+    game_drop_looks();
 }
 
 void the_guest_view_turns(const Edition &at) {

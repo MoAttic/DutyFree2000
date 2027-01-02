@@ -23,9 +23,9 @@ namespace demo = dfs::demo;
 namespace {
 /** The game state that ends a demo. */
 constexpr int kGameStateDemoEnd = 5;
-/** Fields of the guest controller record that the query struct names differently. */
+/** The guest controller record and the field of it that only a demo reads. */
 constexpr uint32_t kControllerBytes = sizeof(JoyController);
-constexpr uint32_t kOldButtonsOffset = offsetof(JoyController, reserved) + 8;
+constexpr uint32_t kOldButtonsOffset = offsetof(JoyController, held_before);
 /** The record stride and the offset as the Decomp layout states them. */
 constexpr uint32_t kLayoutStrideBytes = 0x180, kLayoutOldButtonsBytes = 0x11C;
 static_assert(kControllerBytes == kLayoutStrideBytes &&

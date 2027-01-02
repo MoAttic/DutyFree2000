@@ -10,6 +10,7 @@
 #include "boot/game_open_packs.h"
 #include "boot/game_sim.h"
 #include "client/in_events.h"
+#include "client/in_public.h"
 #include "client/snd_public.h"
 #include "df_elf.h"
 #include "game_menu_art.h"
@@ -17,11 +18,11 @@ extern "C" {
 #include "g_math.h"
 }
 #include "g_guest.h"
+#include "g_joy_input.h"
 #include "g_public.h"
 #include "iop/audio_disc.h"
 #include "iop/cd.h"
 #include "iop/mc.h"
-#include "iop/pad.h"
 #include "ps2_runtime.h"
 #include "qcommon/com_fs.h"
 #include "qcommon/com_pack.h"
@@ -409,10 +410,22 @@ static std::optional<df::Elf> load_program(const std::string &path, std::span<ui
     return elf;
 }
 
+/** Prints the buttons of player one every two seconds while the pad log is on. */
+static void report_pad() {
+    constexpr uint64_t kFields = 120;
+    const uint64_t field = k_vblank_count();
+    if (dfs::sys::diagnostics().pad_debug && field % kFields == 0) {
+        dfs_write_text(stderr, "pad: debug vsync %llu buttons 0x%x\n",
+                       static_cast<unsigned long long>(field), g_pad_seats[0].pad.buttons);
+    }
+}
+
 /** Starts the pad, the memory card, the graphics and the vector unit. */
 static void start_devices(const dfs::sys::Diagnostics &diag) {
     const char *const script = diag.headless ? nullptr : "1";
-    pad_init(diag.pad_profile.empty() ? nullptr : diag.pad_profile.c_str(), script);
+    pad_script(diag.pad_profile.empty() ? nullptr : diag.pad_profile.c_str(), script);
+    game_set_rumble(pad_rumble);
+    k_tick_hook = report_pad;
     if (!mc_set_dir(diag.memory_card_dir.empty() ? nullptr : diag.memory_card_dir.c_str())) {
         throw std::runtime_error(
             "Cannot mount mc0.ps2. Check the image and directory permissions.");
