@@ -6,7 +6,9 @@
 #include "boot/game_sim.h"
 #include "client/snd_public.h"
 #include "dfs_check.h"
+#include "ee/ee_state.h"
 #include "ee/guest_state.h"
+#include "ee/kernel_state.h"
 #include "fakes/fake_diagnostics.h"
 #include "fakes/fake_disk.h"
 #include "fakes/guest_image.h"
@@ -157,6 +159,44 @@ void a_replay_has_the_same_bytes(uint64_t &tick) {
     assert(guest_load(start) == StateResult::Ok);
     run_ticks(tick, 3);
     assert(same_image(first.image(), tables.now()));
+}
+
+/** Interrupts that the program never enables, so that a pending one runs no handler. */
+constexpr int kSavedInterrupt = 5, kLaterInterrupt = 6;
+
+/** A load puts back what the live guest holds otherwise. The resting program stands the same at
+ * every field boundary, so a value that a load leaves out would equal the saved one. Each value is
+ * therefore changed between the save and the load. */
+void a_load_puts_back_what_differs(uint64_t &tick) {
+    run_ticks(tick, 2);
+    tick += 2;
+    k_intc_raise(kSavedInterrupt);
+    k_dmac_raise(kSavedInterrupt);
+    Room start;
+    save(start);
+    // A load may build the tables anew, so each value is looked up again after it.
+    const auto main_pc = []() -> uint32_t & { return kern::g_threads.at(1)->ctx->pc; };
+    const auto worker = []() -> kern::Thread & { return *kern::g_threads.at(2); };
+    const auto count = []() -> int & { return kern::g_semas.at(1).count; };
+    uint64_t &timer_start = ee_state::g_timers[0].start;
+    const uint32_t saved_pc = main_pc();
+    const uint64_t saved_timer_start = timer_start;
+    const int saved_count = count(), saved_state = worker().state, saved_wait = worker().wait_sema;
+    main_pc() += sizeof(U);
+    ++timer_start;
+    ++count();
+    worker().state = kern::T_SUSPEND;
+    worker().wait_sema = 0;
+    k_intc_raise(kLaterInterrupt);
+    k_dmac_raise(kLaterInterrupt);
+    assert(guest_load(start) == StateResult::Ok);
+    assert(main_pc() == saved_pc);
+    assert(timer_start == saved_timer_start);
+    assert(count() == saved_count);
+    assert(worker().state == saved_state && worker().wait_sema == saved_wait);
+    // The pending interrupts have no reader, so the tables of a new save show them.
+    TableRoom tables;
+    assert(same_image(start.image(), tables.now()));
 }
 
 /** A full save has every byte of the guest, whatever its buffer held. A buffer of a wrong size,
@@ -498,6 +538,8 @@ int main(int argc, char **argv) {
             group.run("other commands after a load differ",
                       [&] { other_commands_after_a_load_differ(tick); });
             group.run("a replay has the same bytes", [&] { a_replay_has_the_same_bytes(tick); });
+            group.run("a load puts back what differs",
+                      [&] { a_load_puts_back_what_differs(tick); });
             group.run("a bad state changes nothing", a_bad_state_changes_nothing);
             group.run("the state set replays", [&] { the_state_set_replays(tick); });
             group.run("a ring corrects a guess", [&] { a_ring_corrects_a_guess(tick); });
