@@ -193,10 +193,14 @@ void ExitStage::pose(const GameStage &stage) {
 uint64_t ExitStage::draw(const GameStage &stage) {
     const auto at = acts_.find(stage.row);
     const auto posed = stands_.find(stage.object);
-    if (at == acts_.end() || !stage.seen || posed == stands_.end() || !posed->second) {
+    if (at == acts_.end() || !stage.seen || posed == stands_.end()) {
         return 0;
     }
-    const Affine &stand = *posed->second;
+    const std::optional<Affine> &placed = posed->second;
+    if (!placed) {
+        return 0;
+    }
+    const Affine &stand = *placed;
     const ExitFrame frame = at->second.show.at(stage.seconds);
     upload(at->second);
     std::vector<renderer::MeshDraw> draws = at->second.prop.draws;

@@ -2,7 +2,7 @@
 #include "df_count.h"
 #include "df_recomp.h"
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <map>
 #include <sstream>
 #include <stdexcept>
@@ -16,7 +16,6 @@ constexpr size_t kUnitName = 1, kUnitStart = 2, kUnitEnd = 3, kUnitSide = 4;
 constexpr size_t kManifestColumns = 6;
 constexpr size_t kManifestAddress = 2;
 constexpr int kHex = 16;
-constexpr size_t kAddressLetters = 11;
 
 /** The fields of every line that is no comment, no blank and not the header. */
 std::vector<std::vector<std::string>> rows_of(std::string_view text, size_t columns,
@@ -153,9 +152,7 @@ std::string oracle_list(const std::vector<UnitFunction> &functions, std::string_
         if (function.unit != unit) {
             continue;
         }
-        char address[kAddressLetters];
-        std::snprintf(address, sizeof address, "0x%08x", function.address);
-        out += std::string(address) + '\t' + function.name + '\n';
+        out += std::format("0x{:08x}\t{}\n", function.address, function.name);
     }
     if (out.empty()) {
         throw std::runtime_error("no function in unit " + std::string(unit));

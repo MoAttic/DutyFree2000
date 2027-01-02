@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstring>
+#include <format>
 #include <map>
 #include <memory>
 #include <stdexcept>
@@ -22,6 +23,14 @@ constexpr uint64_t kHashStart = 0xcbf29ce484222325ull;
 constexpr uint64_t kHashPrime = 0x100000001b3ull;
 /** Where the scratchpad stands in guest addresses. */
 constexpr uint32_t kScratchpadBase = 0x70000000u;
+
+/** Writes text through to the record. A record with a hole would pass for a difference between the
+ *  two runs, so a failed write ends the run. */
+void write_record(std::FILE *record, const std::string &text) {
+    if (std::fputs(text.c_str(), record) < 0 || std::fflush(record) != 0) {
+        throw std::runtime_error("cannot write the oracle record");
+    }
+}
 
 /** One function that is recorded, with the native handler that stood on it. */
 struct Target {
@@ -136,19 +145,16 @@ void record_call(uint8_t *ram, R5900Context *ctx, PS2Runtime *runtime) {
     if (!out) {
         return;
     }
-    std::fprintf(out, "%llu\t%s\t%08x\t", static_cast<unsigned long long>(number),
-                 target.name.c_str(), address);
+    std::string line = std::format("{}\t{}\t{:08x}\t", number, target.name, address);
     for (int i = 0; i < kArgCount; ++i) {
-        std::fprintf(out, "%s%08x", i ? "," : "", args[i]);
+        line += std::format("{}{:08x}", i ? "," : "", args[i]);
     }
     for (int i = 0; i < kFloatArgCount; ++i) {
-        std::fprintf(out, "%s%08x", i ? "," : "\t", floats[i]);
+        line += std::format("{}{:08x}", i ? "," : "\t", floats[i]);
     }
-    std::fprintf(out, "\t%08x\t%08x\t%08x\t%llu\t%016llx\n", getRegU32(ctx, kV0),
-                 getRegU32(ctx, kV1), float_bits(ctx->f[0]),
-                 static_cast<unsigned long long>(changes.bytes),
-                 static_cast<unsigned long long>(changes.hash));
-    std::fflush(out);
+    line += std::format("\t{:08x}\t{:08x}\t{:08x}\t{}\t{:016x}\n", getRegU32(ctx, kV0),
+                        getRegU32(ctx, kV1), float_bits(ctx->f[0]), changes.bytes, changes.hash);
+    write_record(out, line);
 }
 
 /** Reads the address and the name of one line of the list. */
@@ -197,7 +203,7 @@ void game_oracle_start(std::string_view functions, std::FILE *record, uint32_t c
     if (g_oracle.targets.empty()) {
         throw std::runtime_error("the oracle function list is empty");
     }
-    std::fputs("# call\tname\taddress\ta0-a3,t0-t3\tf12-f19\tv0\tv1\tf0\tbytes\thash\n", record);
+    write_record(record, "# call\tname\taddress\ta0-a3,t0-t3\tf12-f19\tv0\tv1\tf0\tbytes\thash\n");
 }
 
 void game_oracle_stop() {
