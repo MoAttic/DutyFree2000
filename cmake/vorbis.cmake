@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# The Ogg and Vorbis libraries, which write the music of the pack at setup and read it in the game. Each
-# is pinned to the commit of its release, libogg v1.3.6 and libvorbis v1.3.7. Their own build files are not
+# The Ogg and Vorbis libraries, which write the music of the pack at setup and read it in the game. libogg
+# is pinned to its release v1.3.6. libvorbis is pinned past v1.3.7 to the commit that stops the shift of a
+# negative number in its setup, which the undefined behavior sanitizer reports. Their own build files are not
 # used, since those of libvorbis ask for a CMake older than the one a new CMake still accepts. Set
 # FETCHCONTENT_SOURCE_DIR_OGG and FETCHCONTENT_SOURCE_DIR_VORBIS to local copies to build offline.
 include_guard(GLOBAL)
@@ -17,7 +18,7 @@ include(FetchContent)
 FetchContent_Declare(ogg GIT_REPOSITORY https://github.com/xiph/ogg.git
   GIT_TAG be05b13e98b048f0b5a0f5fa8ce514d56db5f822 SOURCE_SUBDIR include)
 FetchContent_Declare(vorbis GIT_REPOSITORY https://github.com/xiph/vorbis.git
-  GIT_TAG 0657aee69dec8508a0011f47f3b69d7538e9d262 SOURCE_SUBDIR include)
+  GIT_TAG 2d79800b6751dddd4b8b4ad50832faa5ae2a00d9 SOURCE_SUBDIR include)
 cuf_fetch_third_party(ogg)
 cuf_fetch_third_party(vorbis)
 

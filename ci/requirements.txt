@@ -180,4 +180,4 @@ source dep Shimmy=https://github.com/MoAttic/Shimmy.git@3b98054b37dc7d99173457fd
 source dep SDL3=https://github.com/libsdl-org/SDL.git@7f3ae3d57459e59943a4ecfefc8f6277ec6bf540
 source dep MoTech=https://github.com/MoAttic/MoTech.git@d9796385fabe3d46db74dab7ae014d365bd29a1c
 source dep ogg=https://github.com/xiph/ogg.git@be05b13e98b048f0b5a0f5fa8ce514d56db5f822
-source dep vorbis=https://github.com/xiph/vorbis.git@0657aee69dec8508a0011f47f3b69d7538e9d262
+source dep vorbis=https://github.com/xiph/vorbis.git@2d79800b6751dddd4b8b4ad50832faa5ae2a00d9
