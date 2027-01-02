@@ -5,6 +5,7 @@
 /** The native functions of mem/memdb.c. */
 struct MemdbUnit : GuestCall {
     void memdbRestart();
+    void memdbReset();
     void memdbTick();
     void memdbPrintFree();
     void memdbAlloc();

@@ -5,7 +5,12 @@
 /** The native functions of window/window.c. */
 struct WindowUnit : GuestCall {
     void windowMake();
+    void windowRestart();
     void windowReset();
+    void windowEnd() {}
+    void windowSet();
     void windowSave();
     void windowSwitch();
+    void windowTick() {}
+    void windowGfx();
 };

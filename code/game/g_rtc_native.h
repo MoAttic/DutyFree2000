@@ -8,5 +8,7 @@ struct RtcUnit : GuestCall {
     void int2bcd();
     void clock2u32();
     void u322clock();
+    void getHoursMinutesSeconds();
+    void rtcGetTime();
     void rtcFormatTime();
 };

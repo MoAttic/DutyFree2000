@@ -19,7 +19,6 @@ constexpr uint32_t memFree[] = {0x00201DD0, 0x00201E20, 0x00201DD0};
 constexpr uint32_t windowMake[] = {0x0020C328, 0x0020C0D0, 0x0020C328};
 constexpr uint32_t windowSave[] = {0x0020C518, 0x0020C2C0, 0x0020C518};
 constexpr uint32_t windowSwitch[] = {0x0020C5D0, 0x0020C378, 0x0020C5D0};
-constexpr uint32_t windowRestart[] = {0x0020C378, 0x0020C120, 0x0020C378};
 constexpr uint32_t windowReset[] = {0x0020C410, 0x0020C1B8, 0x0020C410};
 constexpr uint32_t AllocMem[] = {0x0021A750, 0x00219C40, 0x0021A748};
 constexpr uint32_t AllocReset[] = {0x0021A7A0, 0x00219C90, 0x0021A798};
@@ -118,8 +117,6 @@ constexpr uint32_t printString[] = {0x002E5838, 0x002E12D8, 0x002E5BB8};
 constexpr uint32_t concatenate[] = {0x002E5B5C, 0x002E15FC, 0x002E5EDC};
 constexpr uint32_t soundBuffer[] = {0x01FB2000, 0x01FAA700, 0x01FAEA80};
 uint32_t rpc;
-/** How often the made up guest windowRestart ran. */
-static unsigned restarts;
 
 struct MemoryWindows : NativeVectors {
     using NativeVectors::NativeVectors;
@@ -199,15 +196,10 @@ struct MemoryWindows : NativeVectors {
         word(w + 12, 320);
         run(windowSwitch, None, {});
         assert(word_at(w + 12) == 640 && word_at(windowsave[index] + 12) == 320);
-        // windowReset restarts the windows through the guest routine.
-        g_ps2RecompiledFunctionTable[(windowRestart[index] - 0x200000) / 4] =
-            [](uint8_t *, R5900Context *ctx, PS2Runtime *) {
-                ++restarts;
-                ctx->pc = getRegU32(ctx, 31);
-            };
-        const unsigned before = restarts;
+        // windowReset opens the window to the whole screen again.
+        word(w, 5);
         run(windowReset, None, {});
-        assert(restarts == before + 1);
+        assert(word_at(w) == 0 && word_at(w + 12) == 640);
     }
     /** The wallpaper notes where its waves stand and the game still draws it. */
     void wallpaper() {

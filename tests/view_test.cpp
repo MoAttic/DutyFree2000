@@ -32,26 +32,16 @@ constexpr uint32_t kMatrixPerspective = 0x002B5258, kMatrix = 0x00700000;
 /** The bytes of a player record that the cases clear, past every field they read. */
 constexpr uint32_t kPlayerBytes = 0x1000;
 
-/** Stands in for the guest matrixPerspective: the cot of half the field of view, over the aspect.
- */
-void guest_perspective(uint8_t *ram, R5900Context *ctx, PS2Runtime *) {
-    const float cot = 1.0f / std::tan(ctx->f[13] * 0.5f);
-    float m[4][4] = {};
-    m[0][0] = cot / ctx->f[12];
-    m[1][1] = cot;
-    std::memcpy(ram + getRegU32(ctx, 4), m, sizeof m);
-    ctx->pc = getRegU32(ctx, 31);
-}
-
 /** Runs the promoted matrixPerspective on a guest memory, as the game calls it. */
 void perspective(std::vector<uint8_t> &ram, float aspect, float fov_degrees) {
     static PS2Runtime runtime{shim_imports()};
     assert(game_register_native_promotions("us-2.0"));
-    game_set_body_runner(guest_perspective);
     R5900Context ctx{};
     ctx.r[4] = _mm_cvtsi32_si128(static_cast<int>(kMatrix));
     ctx.f[12] = aspect;
     ctx.f[13] = fov_degrees * kPi / 180.0f;
+    ctx.f[14] = 1.0f;
+    ctx.f[15] = 100.0f;
     game_promote_lookup(kMatrixPerspective)(ram.data(), &ctx, &runtime);
 }
 

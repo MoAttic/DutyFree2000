@@ -16,7 +16,7 @@ add_library(dfs_game STATIC code/game/g_promote.cpp code/game/g_guest.cpp code/g
   code/game/g_state.c code/game/g_level.c code/game/g_fx.c code/game/g_world.c code/game/g_stats.c
   code/game/g_scene.c code/game/g_environment.c code/game/g_session.c code/game/g_system.c
   code/game/g_inflate.c code/game/g_menu.c code/game/g_actors.c code/game/g_queries.c
-  code/game/g_demo.cpp code/game/g_oracle.cpp
+  code/game/g_demo.cpp code/game/g_oracle.cpp code/game/g_ee_math.cpp
   # What the host adds to several guest units.
   code/game/g_cast_native.cpp code/game/g_look_native.cpp code/game/g_rooms_native.cpp
   code/game/g_joy_input.cpp code/game/g_text_draw.cpp
@@ -35,12 +35,13 @@ add_library(dfs_game STATIC code/game/g_promote.cpp code/game/g_guest.cpp code/g
   code/game/g_memdb_native.cpp code/game/g_misc_native.cpp code/game/g_mm_dialogs_native.cpp
   code/game/g_mm_menus_native.cpp code/game/g_mm_objs_native.cpp code/game/g_music_native.cpp
   code/game/g_ob_native.cpp code/game/g_pad_native.cpp code/game/g_particle_native.cpp
-  code/game/g_player_native.cpp code/game/g_preload_native.cpp code/game/g_prop_native.cpp code/game/g_quaternion_native.cpp
+  code/game/g_player_native.cpp code/game/g_preload_native.cpp code/game/g_profile_native.cpp
+  code/game/g_prop_native.cpp code/game/g_quaternion_native.cpp
   code/game/g_rnd_native.cpp code/game/g_roomlight_native.cpp code/game/g_rtc_native.cpp
   code/game/g_sceecd_native.cpp code/game/g_signon_native.cpp code/game/g_sound_native.cpp
   code/game/g_special_native.cpp code/game/g_specialfx_native.cpp code/game/g_stats_native.cpp
   code/game/g_text_native.cpp code/game/g_timer_native.cpp code/game/g_timers_native.cpp
-  code/game/g_unlock_native.cpp code/game/g_window_native.cpp code/game/g_zbtest_native.cpp
+  code/game/g_trig_native.cpp code/game/g_unlock_native.cpp code/game/g_window_native.cpp code/game/g_zbtest_native.cpp
   code/game/g_zoombox_native.cpp
   promoted.inc guest_symbols.h)
 target_compile_options(dfs_game PRIVATE -ffp-contract=off)

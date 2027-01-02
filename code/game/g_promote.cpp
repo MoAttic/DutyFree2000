@@ -44,6 +44,7 @@
 #include "g_particle_native.h"
 #include "g_player_native.h"
 #include "g_preload_native.h"
+#include "g_profile_native.h"
 #include "g_prop_native.h"
 #include "g_public.h"
 #include "g_quaternion_native.h"
@@ -59,6 +60,7 @@
 #include "g_text_native.h"
 #include "g_timer_native.h"
 #include "g_timers_native.h"
+#include "g_trig_native.h"
 #include "g_unlock_native.h"
 #include "g_window_native.h"
 #include "g_zbtest_native.h"
@@ -116,6 +118,7 @@ struct Call : AnimUnit,
               ParticleUnit,
               PlayerUnit,
               PreloadUnit,
+              ProfileUnit,
               PropUnit,
               QuaternionUnit,
               RndUnit,
@@ -130,6 +133,7 @@ struct Call : AnimUnit,
               TextUnit,
               TimerUnit,
               TimersUnit,
+              TrigUnit,
               UnlockUnit,
               WindowUnit,
               ZbTestUnit,

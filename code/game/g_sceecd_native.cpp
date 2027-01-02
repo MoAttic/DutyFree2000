@@ -46,10 +46,7 @@ GameDiscPlace disc_place(const std::string &path) {
 /** Finds a file on the disc. The guest would read the sectors of the directory and walk them, and
  * an installed edition has no disc to read them from. */
 void SceecdUnit::sceeCdSearchFile() {
-    if (!g_disc_search) {
-        return runBody();
-    }
-    const GameDiscPlace place = g_disc_search(text(arg(1), kPathLetters));
+    const GameDiscPlace place = disc_place(text(arg(1), kPathLetters));
     auto *found = memory<uint32_t>(arg(0), kPlaceWords);
     found[0] = place.sector;
     found[1] = place.size;

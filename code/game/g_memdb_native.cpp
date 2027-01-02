@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "g_memdb_native.h"
+#include "g_mem_native.h"
 #include <utility>
 
 namespace {
@@ -7,14 +8,32 @@ namespace {
 constexpr int kMemdbLargeBytes = 0x200000;
 constexpr int kMemdbMediumBytes = 0x40000;
 constexpr int kMemdbStaticBytes = 10240;
+
+/** The bytes of one draw list buffer that a level asks for by its mode, or zero for the small ones
+ *  that the program holds. */
+uint32_t level_buffer_bytes(uint32_t mode) {
+    if (mode == 2) {
+        return kMemdbLargeBytes;
+    }
+    return mode == 1 ? kMemdbMediumBytes : 0;
+}
 } // namespace
+
+/** Takes the memory of the two buffers of a level and starts them. */
+void MemdbUnit::memdbReset() {
+    const uint32_t size = level_buffer_bytes(arg(0));
+    if (size) {
+        slot(globals.buflen) = size;
+        slot(globals.memdbbuffer) = take_memory(*this, 2 * size, Arenas::Level);
+    }
+    memdbRestart();
+}
 
 /** Sizes and resets the memory debug buffers. */
 void MemdbUnit::memdbRestart() {
     auto &s = globals;
-    bool dynamic = arg(0) - 1 < 2;
-    const uint32_t dynamic_size = arg(0) == 2 ? kMemdbLargeBytes : kMemdbMediumBytes;
-    uint32_t size = dynamic ? dynamic_size : kMemdbStaticBytes;
+    const uint32_t dynamic = level_buffer_bytes(arg(0));
+    uint32_t size = dynamic ? dynamic : kMemdbStaticBytes;
     auto base = dynamic ? word(s.memdbbuffer) : s.dbuf;
     slot(s.buflen) = size;
     slot(s.curbuf) = slot(s.curbufat) = base;

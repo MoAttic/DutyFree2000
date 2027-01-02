@@ -16,8 +16,10 @@ constexpr int kLocalHeaderBytes = 16;
 constexpr int kLocalHeaderWordCount = 4;
 constexpr int kLocalMagicFirst = 0x41434f4c;
 constexpr int kLocalMagicSecond = 0x4d454d4c;
-constexpr int kMarkFrameBytes = 16;
 constexpr int kMarkStrideBytes = 8;
+
+/** The call of the kernel that ends the program. */
+constexpr int kExitCall = 4;
 
 /** Returns the game memory arenas of the guest. */
 GameMemory &arenas(GuestCall &c) {
@@ -39,41 +41,59 @@ void mark(GuestCall &c, uint32_t from, uint32_t to) {
     }
 }
 
-/** Allocates guest memory from the eternal, level or local arena. */
-void allocate(GuestCall &c, bool align) {
+/** Ends the program, as the game does when its memory is full or damaged. */
+void end_program(const GuestCall &c) {
+    c.runtime->host.kernel_trap(kExitCall, c.ctx);
+}
+
+/** Moves the level or the eternal arena on to a multiple of sixty four bytes. */
+void align_arena(GuestCall &c, Arenas kind) {
     auto &m = arenas(c);
-    auto size = c.arg(0), type = c.arg(1);
-    if (type > 2) {
+    auto &a = kind == Arenas::Eternal ? m.eternal : m.level;
+    const uint32_t delta = (-a.at) & kAlign64Mask;
+    a.at += delta;
+    a.free -= delta;
+}
+
+/** Allocates the block that a call of the game asks for, or gives zero for an unknown arena. */
+void allocate(GuestCall &c, bool align) {
+    const uint32_t type = c.arg(1);
+    if (type > static_cast<uint32_t>(Arenas::Eternal)) {
         return c.result(0);
     }
-    auto &a = type == 2 ? m.eternal : m.level;
-    if (align && type) {
-        auto delta = (-a.at) & kAlign64Mask;
-        a.at += delta;
-        a.free -= delta;
+    const auto kind = static_cast<Arenas>(type);
+    if (align && kind != Arenas::Local) {
+        align_arena(c, kind);
     }
-    auto total = size + (type ? 0 : kLocalHeaderBytes);
+    c.result(take_memory(c, c.arg(0), kind));
+}
+} // namespace
+
+uint32_t take_memory(GuestCall &c, uint32_t bytes, Arenas kind) {
+    auto &m = arenas(c);
+    auto &a = kind == Arenas::Eternal ? m.eternal : m.level;
+    const bool local = kind == Arenas::Local;
+    const uint32_t total = bytes + (local ? kLocalHeaderBytes : 0);
     if (int32_t(a.free) < int32_t(total)) {
-        c.guestCall(c.globals.exit, 1);
-        return;
+        end_program(c);
+        return 0;
     }
     uint32_t p = a.at;
-    if (type) {
-        a.at += size;
+    if (!local) {
+        a.at += bytes;
     } else {
         auto base = m.local - total;
         auto h = c.memory<uint32_t>(base, kLocalHeaderWordCount);
         h[0] = kLocalMagicFirst;
         h[1] = kLocalMagicSecond;
-        h[2] = size;
+        h[2] = bytes;
         h[kLocalHeaderBaseIndex] = base;
         m.local = base;
         p = base + kLocalHeaderBytes;
     }
     a.free -= total;
-    c.result(p);
+    return p;
 }
-} // namespace
 
 /** Returns the bytes left in the level arena. */
 void MemUnit::memGetFreeLevel() {
@@ -121,7 +141,7 @@ void MemUnit::memMake() {
     m.eternal = {arg(0), arg(0) + kEternalArenaBytes, kEternalArenaBytes};
     m.level = {m.eternal.end, arg(0) + arg(1), arg(1) - kEternalArenaBytes};
     m.local = m.level.end;
-    nestedCall(globals.memMark, kMarkFrameBytes, {m.eternal.at, m.eternal.end});
+    mark(*this, m.eternal.at, m.eternal.end);
     mark(*this, m.level.at, m.level.end);
 }
 
@@ -150,7 +170,7 @@ void MemUnit::memFree() {
     auto &m = arenas(*this);
     if (h[0] != kLocalMagicFirst || h[1] != kLocalMagicSecond ||
         h[kLocalHeaderBaseIndex] != m.local) {
-        guestCall(globals.exit, 1);
+        end_program(*this);
         return;
     }
     auto size = h[2] + kLocalHeaderBytes;

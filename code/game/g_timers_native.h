@@ -6,5 +6,8 @@
 struct TimersUnit : GuestCall {
     void timerRestart();
     void timerReset();
+    void timerNew();
+    void timerTick();
+    void timerEnd() {}
     void timerRelease();
 };

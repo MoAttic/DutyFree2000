@@ -17,8 +17,6 @@ static inline float util_normalScale(float length) {
 uint32_t util_newrnd2(uint64_t *seed);
 uint32_t util_newrnd(uint64_t *seed, uint32_t *count);
 void util_newrndseed(uint64_t *seed, uint32_t *count, uint32_t value);
-void util_matrixSetTrans(float m[MathMatrixSize][MathMatrixSize], float x, float y, float z);
 void util_calInbetweenMatrix(float src[MathMatrixSize][MathMatrixSize],
                              float dst[MathMatrixSize][MathMatrixSize]);
 void util_matrixVecMul(float m[MathMatrixSize][MathMatrixSize], float v[MathVectorSize]);
-void util_quaternionInvert(float *out, float *in);

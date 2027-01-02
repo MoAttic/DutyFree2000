@@ -6,9 +6,8 @@
 #include <math.h>
 #include <string.h>
 
-/** The index of the translation row and the last column of a matrix, and of the last quaternion
- * component. */
-enum { kMatrixW = 3, kQuatW = 3 };
+/** The index of the translation row and the last column of a matrix. */
+enum { kMatrixW = 3 };
 
 /** The bits and the mask of one byte, as the checksum table walks it. */
 enum { kByteBits = 8, kByteMask = 255 };
@@ -74,13 +73,6 @@ void util_calInbetweenMatrix(float src[MathMatrixSize][MathMatrixSize],
     bytes_move(dst, src, kMatrixBytes);
 }
 
-/** Sets the translation row of a matrix. */
-void util_matrixSetTrans(float m[MathMatrixSize][MathMatrixSize], float x, float y, float z) {
-    m[kMatrixW][0] = x;
-    m[kMatrixW][1] = y;
-    m[kMatrixW][2] = z;
-}
-
 // EE division by zero saturates to the signed maximum guest bit pattern.
 /** Divides two numbers, giving the saturated guest value for a zero divisor. */
 float util_ratio(float numerator, float denominator) {
@@ -108,12 +100,4 @@ void util_matrixVecMul(float m[MathMatrixSize][MathMatrixSize], float v[MathVect
     for (i = 0; i < MathVectorSize; i++) {
         v[i] = tmp[i];
     }
-}
-
-/** Gives the conjugate of a quaternion. */
-void util_quaternionInvert(float *out, float *in) {
-    out[0] = -in[0];
-    out[1] = -in[1];
-    out[2] = -in[2];
-    out[kQuatW] = in[kQuatW];
 }

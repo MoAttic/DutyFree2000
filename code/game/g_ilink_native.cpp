@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "g_ilink_native.h"
+#include "g_joy_native.h"
+
+/** Polls the controllers, which is all that a link without partners does. */
+void IlinkUnit::ilinkTick() {
+    JoyUnit{{ram, ctx, runtime, globals}}.joyTick();
+}
 
 /** Tells the game that the link is ready to tick. */
 void IlinkUnit::ilinkOKToTick() {

@@ -4,6 +4,9 @@
 
 /** The native functions of util/timer.c. */
 struct TimerUnit : GuestCall {
+    void timeGet();
+    void timeTickStart();
+    void timeTickEnd();
     void timePause();
     void timeGetPause();
     void timeMake();
