@@ -45,9 +45,14 @@ void a_good_manifest_gives_its_table() {
     CHECK(table.symbol_count == 2 && table.version_count == 3);
     CHECK(table.source.find(R"(versions[] = {"us-2.0", "us-1.1", "eu"};)") != std::string::npos);
     CHECK(table.source.find("std::array<Symbol, 2> symbols") != std::string::npos);
-    CHECK(table.source.find(R"({"sample", {0x002000c0, 0x002000c4, 0x002000c8}, nullptr},)") !=
-          std::string::npos);
-    CHECK(table.source.find("0x002000d8}, invoke<&Call::other>},") != std::string::npos);
+    CHECK(
+        table.source.find(R"({"sample", {0x002000c0, 0x002000c4, 0x002000c8}, nullptr, false},)") !=
+        std::string::npos);
+    CHECK(table.source.find("0x002000d8}, invoke<&Call::other>, false},") != std::string::npos);
+    // A host service has a handler and is marked as one.
+    const auto host = df::check_promoted(
+        {kHeader + kRow.substr(0, kRow.find("mapped")) + "host\n", kVersions, kUnits});
+    CHECK(host.source.find("invoke<&Call::sample>, true},") != std::string::npos);
 }
 
 void each_defect_is_named() {

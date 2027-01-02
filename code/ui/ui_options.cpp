@@ -345,6 +345,8 @@ const std::vector<OptionsText> &options_texts() {
         {"diag_region", &TsOptions::diag_region},
         {"diag_pad_profile", &TsOptions::diag_pad_profile},
         {"diag_memory_card_dir", &TsOptions::diag_memory_card_dir},
+        {"diag_oracle_functions", &TsOptions::diag_oracle_functions},
+        {"diag_oracle_record", &TsOptions::diag_oracle_record},
     };
     return texts;
 }
@@ -372,6 +374,8 @@ dfs::sys::Diagnostics diagnostics_of(const TsOptions &options) {
     out.region = options.diag_region;
     out.pad_profile = options.diag_pad_profile;
     out.memory_card_dir = options.diag_memory_card_dir;
+    out.oracle_functions = options.diag_oracle_functions;
+    out.oracle_record = options.diag_oracle_record;
     out.checkpoint_limit = static_cast<uint64_t>(options.diag_checkpoint_limit);
     out.native_promote = options.diag_native_promote != 0;
     return out;

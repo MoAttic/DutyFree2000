@@ -358,6 +358,10 @@ void game_set_body_runner(game_native_fn runner) {
     g_body_runner = runner;
 }
 
+game_native_fn game_body_runner() {
+    return g_body_runner;
+}
+
 void game_set_body_hooks(const GameBodyHooks &hooks) {
     g_body_hooks = hooks;
 }

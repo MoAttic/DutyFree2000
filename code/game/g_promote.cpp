@@ -610,7 +610,9 @@ void invoke(uint8_t *ram, R5900Context *ctx, PS2Runtime *runtime) {
     ctx->pc = getRegU32(ctx, kReturnAddressRegister);
 }
 
-/** Tells whether every promoted symbol maps to a valid slot and none replaces another handler. */
+/** Tells whether every promoted symbol maps to a valid slot and none replaces another handler.
+ * With promotion off a host service may lie outside the table, as in a program of made up
+ * functions. */
 bool promotions_fit(const std::vector<game_native_fn> &table, bool enabled) {
     for (const auto &entry : symbols) {
         if (!entry.handler) {
@@ -629,7 +631,8 @@ bool promotions_fit(const std::vector<game_native_fn> &table, bool enabled) {
     return true;
 }
 
-/** Installs every promoted handler into the table, or clears its slot when promotion is off. */
+/** Installs every promoted handler into the table, or clears its slot when promotion is off. A
+ * host service stays either way, since its guest code cannot run on an installed edition. */
 void apply_promotions(std::vector<game_native_fn> &table, bool enabled) {
     for (const auto &entry : symbols) {
         if (!entry.handler) {
@@ -639,7 +642,7 @@ void apply_promotions(std::vector<game_native_fn> &table, bool enabled) {
         if (!promote_slot(entry.address[active], slot)) {
             continue;
         }
-        if (enabled) {
+        if (enabled || entry.host) {
             table[slot] = entry.handler;
         } else if (slot < table.size()) {
             table[slot] = nullptr;
@@ -716,7 +719,7 @@ bool game_register_native_promotions(const char *version) {
         return false;
     }
     const uint32_t slot_count = promote_slot_count();
-    if (enabled && table.size() < slot_count) {
+    if (table.size() < slot_count) {
         table.resize(slot_count, nullptr);
     }
     apply_promotions(table, enabled);
@@ -738,6 +741,21 @@ bool game_promote_address(uint32_t address, game_native_fn handler) {
         return false;
     }
     table[slot] = handler;
+    return true;
+}
+
+bool game_promote_wrap(uint32_t address, game_native_fn wrapper, game_native_fn *previous) {
+    uint32_t slot = 0;
+    if (!wrapper || active >= handlers.size() || !promote_slot(address, slot)) {
+        return false;
+    }
+    auto &table = handlers[active];
+    const uint32_t slot_count = promote_slot_count();
+    if (table.size() < slot_count) {
+        table.resize(slot_count, nullptr);
+    }
+    *previous = table[slot];
+    table[slot] = wrapper;
     return true;
 }
 

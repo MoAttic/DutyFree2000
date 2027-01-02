@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "df_count.h"
 #include "df_elf.h"
 #include "df_recomp.h"
 #include "df_release.h"
@@ -36,6 +37,7 @@ constexpr const char *kElfFlag = "--elf";
 constexpr const char *kImageFlag = "--image";
 constexpr const char *kUnitsFlag = "--units";
 constexpr const char *kRootFlag = "--root";
+constexpr const char *kUnitFlag = "--unit";
 
 constexpr const char *kChangelogFileFlag = "--changelog-file";
 constexpr const char *kRulesFlag = "--rules";
@@ -199,6 +201,24 @@ std::string read_file(const fs::path &path) {
     return text;
 }
 
+/** Runs the count-functions command: counts the functions of every game unit of the program, or
+ *  lists those of one unit for the oracle. Returns the exit code. */
+int cmd_count_functions(const std::vector<std::string> &args) {
+    ParsedArgs parsed = parse_args(args, {kDataDirFlag, kUnitFlag});
+    if (parsed.pos.size() != 1) {
+        std::cerr << "usage: df_tool count-functions [--unit path] <us-2.0 elf>\n";
+        return kExitUsage;
+    }
+    fs::path data_dir = path_flag(parsed, kDataDirFlag, default_repo_root() / "data");
+    const auto functions = df::unit_functions(df::Elf(df::read_bytes(parsed.pos[0])).symbols(),
+                                              read_file(data_dir / "units.tsv"),
+                                              read_file(data_dir / "promoted.tsv"));
+    const auto unit = parsed.last(kUnitFlag);
+    std::cout << (unit ? df::oracle_list(functions, *unit)
+                       : df::count_report(df::count_units(functions)));
+    return 0;
+}
+
 /** Reads the flags after the release action, tag and folder. Throws on an unknown or open flag. */
 std::map<std::string, std::string> parse_release_options(const std::vector<std::string> &args) {
     std::map<std::string, std::string> options;
@@ -331,7 +351,8 @@ int cmd_release(const std::vector<std::string> &args) {
 /** Runs the df_tool command that the first argument names. Returns the exit code. */
 int main(int argc, char **argv) {
     if (argc < 2) {
-        std::cerr << "usage: df_tool <setup|vu1-recomp|extract-ui|open-check|build|release> ...\n";
+        std::cerr << "usage: df_tool "
+                     "<setup|vu1-recomp|extract-ui|open-check|build|count-functions|release> ...\n";
         return kExitUsage;
     }
     std::string sub = argv[1];
@@ -351,6 +372,9 @@ int main(int argc, char **argv) {
         }
         if (sub == "build") {
             return cmd_build(args);
+        }
+        if (sub == "count-functions") {
+            return cmd_count_functions(args);
         }
         if (sub == "release") {
             return cmd_release(args);

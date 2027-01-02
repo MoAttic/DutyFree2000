@@ -225,6 +225,8 @@ bool game_demo_replaying(const uint8_t *ram);
 /** Gives the hooks that stand on a guest function the way to run its guest code. The host that
  *  interprets the guest sets it before the first frame. */
 void game_set_body_runner(game_native_fn runner);
+/** The runner that is set, or null. */
+game_native_fn game_body_runner();
 /** The listener that is installed. */
 const GameBodyHooks &game_body_hooks();
 bool game_register_native_promotions(const char *version);

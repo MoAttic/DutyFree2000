@@ -42,6 +42,7 @@ void defaults_match_the_contract() {
     assert(diag.capture_dir.empty() && diag.capture_every == 60 && diag.capture_max == 40);
     assert(!diag.gs_display_log && !diag.cd_log && !diag.rpc_log && !diag.sound_log);
     assert(!diag.pad_debug && !diag.audio_stats && !diag.vu1_interpret_only);
+    assert(diag.oracle_functions.empty() && diag.oracle_record.empty());
 }
 
 void config_carries_every_switch(const std::filesystem::path &user) {

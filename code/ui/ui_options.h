@@ -94,6 +94,7 @@ struct TsOptions : InputOptions {
     std::string rng_seed = "0";
     std::string diag_capture_dir, diag_gs_log, diag_call_trace, diag_audio_dump;
     std::string diag_vu1_capture_dir, diag_region, diag_pad_profile, diag_memory_card_dir;
+    std::string diag_oracle_functions, diag_oracle_record;
     TsOptions();
     bool operator==(const TsOptions &) const = default;
 };

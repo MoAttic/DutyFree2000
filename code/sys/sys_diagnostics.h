@@ -12,6 +12,8 @@ struct Diagnostics {
     uint32_t capture_every = 0;    /**< Fields between captures. */
     uint32_t capture_max = 0;      /**< Captures before the run ends. */
     std::string gs_log, call_trace, audio_dump; /**< Log sinks, empty for none. */
+    /** The list of guest functions the oracle records and the file it writes. Both or neither. */
+    std::string oracle_functions, oracle_record;
     bool gs_display_log = false, cd_log = false, rpc_log = false, sound_log = false,
          pad_debug = false, audio_stats = false;
     bool vu1_interpret_only = false;

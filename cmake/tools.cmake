@@ -21,6 +21,7 @@ include(cmake/codecs.cmake)
 add_library(df_tools STATIC
   tools/df_versions.cpp
   tools/df_check_promoted.cpp
+  tools/df_count.cpp
   tools/df_vu1.cpp
   tools/df_recomp.cpp
   tools/df_ui_extract.cpp

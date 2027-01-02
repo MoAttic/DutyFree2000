@@ -38,6 +38,9 @@ constexpr uint32_t kMaxAddress = 33554432;
 
 constexpr const char *kStatusMapped = "mapped";
 constexpr const char *kStatusPromoted = "promoted";
+/** A native routine that stays with promotion off, since the guest code needs what only a disc
+ *  has. */
+constexpr const char *kStatusHost = "host";
 constexpr const char *kRangeVersion = "us-2.0";
 
 /** One checked manifest row: the symbol, its address text per version and its status. */
@@ -213,7 +216,7 @@ class RowChecker {
         if (uit == ranges_.end()) {
             throw std::runtime_error("invalid game unit " + row[1]);
         }
-        if (status != kStatusMapped && status != kStatusPromoted) {
+        if (status != kStatusMapped && status != kStatusPromoted && status != kStatusHost) {
             throw std::runtime_error(symbol + ": invalid status " + status);
         }
         std::vector<std::string> addrs;
@@ -266,7 +269,7 @@ std::string symbol_source(const std::vector<std::string> &versions,
     }
     out << "};\n";
     out << "struct Symbol { std::string_view name; uint32_t address[std::size(versions)]; "
-           "game_native_fn handler; };\n";
+           "game_native_fn handler; bool host; };\n";
     out << "constexpr std::array<Symbol, " << entries.size() << "> symbols = {{\n";
     for (const auto &e : entries) {
         out << "    {\"" << e.name << "\", {";
@@ -277,8 +280,8 @@ std::string symbol_source(const std::vector<std::string> &versions,
             out << e.addrs[i];
         }
         out << "}, "
-            << (e.status == kStatusPromoted ? ("invoke<&Call::" + e.name + ">") : "nullptr")
-            << "},\n";
+            << (e.status == kStatusMapped ? "nullptr" : "invoke<&Call::" + e.name + ">") << ", "
+            << (e.status == kStatusHost ? "true" : "false") << "},\n";
     }
     out << "}};\n";
     return out.str();

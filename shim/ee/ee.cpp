@@ -6,12 +6,14 @@
 #include "client/snd_public.h"
 #include "ee/ee_state.h"
 #include "ee/guest_parts.h"
+#include "g_oracle.h"
 #include "gs/gs_state.h"
 #include "iop/sound.h"
 #include "ps2_stubs.h"
 #include "ps2_syscalls.h"
 #include "shim.h"
 #include "sys/sys_diagnostics.h"
+#include "sys/sys_public.h"
 #include "sys/sys_report.h"
 #include "sys/sys_time.h"
 #include <cctype>
@@ -737,6 +739,30 @@ struct BootBinding {
         g_ram = nullptr;
     }
 };
+
+/** Starts the oracle when the diagnostics name it. False with a line on stderr when they name
+ * half of it or it cannot start. */
+bool start_oracle() {
+    const auto &diag = dfs::sys::diagnostics();
+    if (diag.oracle_functions.empty() && diag.oracle_record.empty()) {
+        return true;
+    }
+    try {
+        std::string functions;
+        if (dfs::sys::read_file(diag.oracle_functions, functions) != dfs::sys::Read::ok) {
+            throw std::runtime_error("cannot read diag_oracle_functions " + diag.oracle_functions);
+        }
+        std::FILE *record = std::fopen(diag.oracle_record.c_str(), "w");
+        if (!record) {
+            throw std::runtime_error("cannot write diag_oracle_record " + diag.oracle_record);
+        }
+        game_oracle_start(functions, record);
+        return true;
+    } catch (const std::exception &error) {
+        dfs_write_text(stderr, "oracle: %s\n", error.what());
+        return false;
+    }
+}
 } // namespace
 
 int game_export_t::boot(uint8_t *rdram, uint32_t entry) const {
@@ -757,6 +783,10 @@ int game_export_t::boot(uint8_t *rdram, uint32_t entry, const GuestDriver &drive
                        entry, g_ps2RecompiledFunctionTableBase, g_ps2RecompiledFunctionTableEnd);
         return 1;
     }
+    // The oracle stands over every hook, so it goes on once the host has set them all.
+    if (!start_oracle()) {
+        return 1;
+    }
     auto fn = game_promote_lookup(t);
     if (!fn) {
         fn = table_function(t);
@@ -772,5 +802,6 @@ int game_export_t::boot(uint8_t *rdram, uint32_t entry, const GuestDriver &drive
     while (k_alive()) {
         drive();
     }
+    game_oracle_stop();
     return rt.exitCode;
 }

@@ -110,6 +110,23 @@ void finds_by_path(const Edition &at) {
     game_set_disc_search({});
     CHECK(call(at.search, kTarget, kName) == kFromDisc);
 }
+/** With Native promotion off the guest runs its own code, except where an installed edition has
+ *  nothing for that code to read. */
+void finds_by_path_with_promotion_off(const Edition &at) {
+    dfs::sys::fake_diagnostics().native_promote = false;
+    CHECK(game_register_native_promotions(at.name));
+    CHECK(!game_promote_lookup(at.size) && !game_promote_lookup(at.load));
+    game_set_body_runner(guest_body);
+    game_set_disc_search([](const std::string &) -> GameDiscPlace { return {16, 2048}; });
+    g_disc_reads = 0;
+    name_file("\\PAK\\MISC.PAK;1");
+    CHECK(call(at.search, kTarget, kName) == 1);
+    uint32_t place[2];
+    std::memcpy(place, g_memory.data() + kTarget, sizeof place);
+    CHECK(place[0] == 16 && place[1] == 2048 && g_disc_reads == 0);
+    game_set_disc_search({});
+    dfs::sys::fake_diagnostics().native_promote = true;
+}
 } // namespace
 
 int main() {
@@ -118,6 +135,7 @@ int main() {
     for (const Edition &edition : kEditions) {
         serves_by_name(edition);
         finds_by_path(edition);
+        finds_by_path_with_promotion_off(edition);
     }
     return test_finish();
 }

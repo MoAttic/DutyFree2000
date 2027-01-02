@@ -28,6 +28,7 @@ Play use cases that span several parts of the program. They are checked by hand 
 
 ## Native functions against the disc
 
+- With `diag_native_promote 0` an installed edition boots to the title screen. This needs your own disc, so no test runs it.
 - A promoted native function leaves the same registers, memory and scratchpad as the recompiled guest code it replaces. This needs the program from your own disc, so no test runs it.
 
 ## Lighting option
