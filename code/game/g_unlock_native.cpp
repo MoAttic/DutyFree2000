@@ -28,9 +28,10 @@ struct UnlockRule {
 };
 constexpr uint32_t kLevelShift = 16, kDifficultyMask = 0xffff;
 
+/** The characters that the table has a rule for. */
+constexpr uint32_t kCharacters = 80;
 /** The table: a rule for each character, and behind them the others in this order. */
 enum Rule : uint32_t {
-    kCharacters = 80,
     kDuckman = kCharacters,
     kRobofish,
     kImpersonator,
@@ -49,7 +50,12 @@ enum Rule : uint32_t {
     kCompound,
     kFuture,
     kBotSet1,
-    kBotSet7 = kBotSet1 + 6,
+    kBotSet2,
+    kBotSet3,
+    kBotSet4,
+    kBotSet5,
+    kBotSet6,
+    kBotSet7,
     kChallengeMode
 };
 

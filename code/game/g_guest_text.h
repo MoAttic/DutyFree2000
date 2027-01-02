@@ -9,6 +9,6 @@ inline void put_text(const GuestCall &call, uint32_t address, std::string_view t
                      uint32_t bytes) {
     char *const out = call.memory<char>(address, bytes);
     const auto letters = std::min(text.size(), size_t{bytes} - 1);
-    std::copy_n(text.data(), letters, out);
+    text.copy(out, letters);
     out[letters] = 0;
 }

@@ -189,7 +189,7 @@ const Save &save_of(uint32_t kind) {
 /** Writes a name with its end. A longer one is cut. */
 template <size_t Bytes> void set_name(char (&out)[Bytes], std::string_view name) {
     const size_t letters = std::min(name.size(), Bytes - 1);
-    std::copy_n(name.data(), letters, out);
+    name.copy(out, letters);
     out[letters] = 0;
 }
 
