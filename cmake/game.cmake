@@ -34,7 +34,7 @@ add_library(dfs_game STATIC code/game/g_promote.cpp code/game/g_guest.cpp code/g
   code/game/g_memdb_native.cpp code/game/g_misc_native.cpp code/game/g_mm_dialogs_native.cpp
   code/game/g_mm_menus_native.cpp code/game/g_mm_objs_native.cpp code/game/g_music_native.cpp
   code/game/g_ob_native.cpp code/game/g_pad_native.cpp code/game/g_particle_native.cpp
-  code/game/g_player_native.cpp code/game/g_prop_native.cpp code/game/g_quaternion_native.cpp
+  code/game/g_player_native.cpp code/game/g_preload_native.cpp code/game/g_prop_native.cpp code/game/g_quaternion_native.cpp
   code/game/g_rnd_native.cpp code/game/g_roomlight_native.cpp code/game/g_rtc_native.cpp
   code/game/g_sceecd_native.cpp code/game/g_signon_native.cpp code/game/g_sound_native.cpp
   code/game/g_special_native.cpp code/game/g_specialfx_native.cpp code/game/g_stats_native.cpp

@@ -4,6 +4,7 @@ extern "C" {
 #include "g_menu.h"
 }
 #include "g_public.h"
+#include <stdexcept>
 #include <utility>
 
 namespace {
@@ -33,6 +34,13 @@ void SceecdUnit::makeInt() {
 
 void game_set_disc_search(GameDiscSearch search) {
     g_disc_search = std::move(search);
+}
+
+GameDiscPlace disc_place(const std::string &path) {
+    if (!g_disc_search) {
+        throw std::runtime_error("No disc is open to find " + path);
+    }
+    return g_disc_search(path);
 }
 
 /** Finds a file on the disc. The guest would read the sectors of the directory and walk them, and

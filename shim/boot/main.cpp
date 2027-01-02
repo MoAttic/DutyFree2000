@@ -552,6 +552,8 @@ static bool open_disc(const dfs::Launch &args, const dfs::ModSet &mods) {
         return false;
     }
     game_set_disc_search(search_disc);
+    game_set_disc_read(
+        [](uint32_t sector, uint32_t count, uint8_t *to) { cd_read_sectors(sector, count, to); });
     return true;
 }
 

@@ -43,6 +43,7 @@
 #include "g_pad_native.h"
 #include "g_particle_native.h"
 #include "g_player_native.h"
+#include "g_preload_native.h"
 #include "g_prop_native.h"
 #include "g_public.h"
 #include "g_quaternion_native.h"
@@ -114,6 +115,7 @@ struct Call : AnimUnit,
               PadUnit,
               ParticleUnit,
               PlayerUnit,
+              PreloadUnit,
               PropUnit,
               QuaternionUnit,
               RndUnit,

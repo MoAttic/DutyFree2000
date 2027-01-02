@@ -64,6 +64,21 @@ HuffEntry initialEntry(GuestCall &c, uint32_t callerFrame) {
 }
 } // namespace
 
+uint32_t file_inflate(GuestCall &c, uint32_t from, uint32_t bytes, uint32_t to) {
+    auto in = inflater(c);
+    InflateState &s = *in.state;
+    s.output = to;
+    s.input = from;
+    s.slide = c.globals.scratchbuffer;
+    s.size = bytes;
+    s.written = 0;
+    s.count = 0;
+    s.position = 0;
+    dfs_header(&in);
+    dfs_data(&in);
+    return s.written;
+}
+
 /** Resets the scratch allocator to the start of the scratchpad. */
 void InflateUnit::AllocReset() {
     slot(globals.spadalloc) = kScratchpadBase;
@@ -116,4 +131,31 @@ void InflateUnit::inflate_dynamic() {
     auto in = inflater(*this);
     in.item = initialEntry(*this, kDynamicCallerFrameBytes);
     result(dfs_dynamic(&in));
+}
+
+/** Inflates a gzip image from guest memory into a buffer and tells how many bytes it has. */
+void InflateUnit::fileInflate() {
+    result(file_inflate(*this, arg(0), arg(1), arg(2)));
+}
+
+/** Steps over the gzip header of the stream. */
+void InflateUnit::getHeader() {
+    auto in = inflater(*this);
+    dfs_header(&in);
+}
+
+/** Reads one block header and decodes the block. */
+void InflateUnit::inflateBlock() {
+    auto in = inflater(*this);
+    int last = 0;
+    const int status = dfs_block(&in, &last);
+    slot(arg(0)) = static_cast<uint32_t>(last);
+    result(status);
+}
+
+/** Decodes every block of the stream. */
+void InflateUnit::inflateData() {
+    auto in = inflater(*this);
+    dfs_data(&in);
+    result(0);
 }

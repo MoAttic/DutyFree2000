@@ -40,3 +40,6 @@ int dfs_stored(Inflate *in);
 int dfs_codes(Inflate *in, uint32_t literals, uint32_t distances, unsigned bl, unsigned bd);
 int dfs_fixed(Inflate *in);
 int dfs_dynamic(Inflate *in);
+void dfs_header(Inflate *in);
+int dfs_block(Inflate *in, int *last);
+void dfs_data(Inflate *in);

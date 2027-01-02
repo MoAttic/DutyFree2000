@@ -162,7 +162,7 @@ uint32_t game_look_record(uint32_t controller);
 /** Gives the next player tick the turn of a demo record. */
 void game_look_replay(uint32_t record);
 /** Gives the bytes of a file that the host brings, by the name the packs of the disc use, such as
- *  ob/chrs/chr01.raw, or nothing to let the guest look on the disc. The bytes stay for the run. */
+ *  ob/chrs/chr01.raw, or nothing to look in the packs of the disc. The bytes stay for the run. */
 using GameFileSource = std::function<std::optional<std::span<const uint8_t>>(std::string_view)>;
 /** Installs the files of the host, or takes them away with an empty source. */
 void game_set_file_source(GameFileSource source);
@@ -175,6 +175,10 @@ struct GameDiscPlace {
 using GameDiscSearch = std::function<GameDiscPlace(const std::string &)>;
 /** Installs the search of the disc, or takes it away with an empty one. */
 void game_set_disc_search(GameDiscSearch search);
+/** Reads whole sectors of the open disc into memory. */
+using GameDiscRead = std::function<void(uint32_t sector, uint32_t count, uint8_t *to)>;
+/** Installs the reader of the disc, or takes it away with an empty one. */
+void game_set_disc_read(GameDiscRead read);
 /** The rows of the character table that no character of the disc has, in all three editions. */
 inline constexpr std::array<uint32_t, 13> kGameBlankRows = {25, 39, 59, 65, 66, 67, 68,
                                                             73, 74, 75, 76, 77, 78};

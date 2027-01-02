@@ -10,6 +10,23 @@ enum { kInflateStateBytes = 40, kHuffEntryBytes = 8 };
  */
 enum { kAlignMask = 3 };
 static const int32_t kScratchLimit = 0x70004000;
+static const uint32_t kScratchStart = 0x70000000;
+
+/** The gzip header: its magic, its method, its flag bits and the bytes that nothing reads. */
+enum {
+    kGzipMagicFirst = 0x1f,
+    kGzipMagicSecond = 0x8b,
+    kGzipDeflate = 8,
+    kGzipContinued = 0x02,
+    kGzipExtra = 0x04,
+    kGzipName = 0x08,
+    kGzipComment = 0x10,
+    kGzipEncrypted = 0x20,
+    kGzipFixedBytes = 6
+};
+
+/** The two bits of a block header that name its type. */
+enum { kBlockTypeBits = 2, kBlockStored = 0, kBlockFixed = 1, kBlockDynamic = 2 };
 
 /** Table entry opcodes: a literal, the end of the block, a link to a subtable and a bad code. */
 enum { kOpLiteral = 16, kOpEndOfBlock = 15, kOpTableBase = 16, kOpInvalid = 99 };
@@ -539,4 +556,89 @@ int dfs_dynamic(Inflate *in) {
     }
     commit(in, r);
     return tables(in, widths, nl, nd, 0);
+}
+
+/** The next byte of the gzip header, or all ones past the end of the input. */
+static uint32_t headerByte(Inflate *in) {
+    InflateState *s = in->state;
+    return s->position < s->size ? *in->bytes(in->user, s->input + s->position++, 1) : UINT32_MAX;
+}
+
+/** Steps over a name that ends at a zero byte, and fails when the input ends first. */
+static void skipName(Inflate *in) {
+    uint32_t letter = headerByte(in);
+    while (letter != 0 && letter != UINT32_MAX) {
+        letter = headerByte(in);
+    }
+    if (letter != 0) {
+        in->fail(in->user);
+    }
+}
+
+/** Steps over the gzip header and fails on one that the game does not read. */
+void dfs_header(Inflate *in) {
+    const uint8_t first = (uint8_t)headerByte(in);
+    const uint8_t second = (uint8_t)headerByte(in);
+    if (first != kGzipMagicFirst || second != kGzipMagicSecond || headerByte(in) != kGzipDeflate) {
+        in->fail(in->user);
+        return;
+    }
+    const uint8_t flags = (uint8_t)headerByte(in);
+    if (flags & (kGzipEncrypted | kGzipContinued | kGzipComment)) {
+        in->fail(in->user);
+        return;
+    }
+    for (int i = 0; i < kGzipFixedBytes; ++i) {
+        (void)headerByte(in);
+    }
+    if (flags & kGzipExtra) {
+        uint32_t length = headerByte(in);
+        length |= headerByte(in) << kByteBits;
+        while (length--) {
+            (void)headerByte(in);
+        }
+    }
+    if (flags & kGzipName) {
+        skipName(in);
+    }
+}
+
+/** Reads the header of one block, frees the tables of the last one and decodes the block. */
+int dfs_block(Inflate *in, int *last) {
+    Reader r = {in->state->bits, in->state->available};
+    *last = (int)take(in, &r, 1);
+    const unsigned type = take(in, &r, kBlockTypeBits);
+    commit(in, r);
+    in->state->next = kScratchStart;
+    if (type == kBlockDynamic) {
+        return dfs_dynamic(in);
+    }
+    if (type == kBlockStored) {
+        return dfs_stored(in);
+    }
+    if (type == kBlockFixed) {
+        return dfs_fixed(in);
+    }
+    in->fail(in->user);
+    return 1;
+}
+
+/** Decodes every block of the stream, gives back the unused bytes and flushes the window. */
+void dfs_data(Inflate *in) {
+    InflateState *s = in->state;
+    s->count = 0;
+    s->available = 0;
+    s->bits = 0;
+    int last = 0;
+    do {
+        if (dfs_block(in, &last) != 0) {
+            in->fail(in->user);
+            return;
+        }
+    } while (!last);
+    while (s->available >= kByteBits) {
+        s->available -= kByteBits;
+        s->position--;
+    }
+    dfs_flush(in);
 }
