@@ -227,14 +227,21 @@ class Screen {
         }
         const char *rom =
             failure.essential && !result.rom_found ? "TimeSplitters disc image" : nullptr;
-        return {failure.pack.c_str(), result.missing, result.corrupt, items.data(),
-                items.size(),         rom,            fault,          failure.essential};
+        constexpr const char *kFaultWords = nullptr; // the audit keeps no words of a reader
+        return {failure.pack.c_str(),
+                result.missing,
+                result.corrupt,
+                items.data(),
+                items.size(),
+                rom,
+                fault,
+                kFaultWords,
+                failure.essential};
     }
 
     /** A file name in printable ASCII, which a row of the screen holds. */
     static std::string plain(std::string name) {
-        std::replace_if(
-            name.begin(), name.end(), [](char c) { return c < ' ' || c > '~'; }, '?');
+        std::replace_if(name.begin(), name.end(), [](char c) { return c < ' ' || c > '~'; }, '?');
         return name;
     }
 
